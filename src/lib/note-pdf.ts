@@ -6,12 +6,27 @@ import type { PdfTextLine } from "./pdf-highlight";
 export type { PdfTextLine } from "./pdf-highlight";
 
 export async function openPdf(blob: Blob): Promise<PDFDocumentProxy> {
-  const pdfjs = await import("pdfjs-dist");
+  // Modern PDF.js worker messages can hang on WebViews without Promise.try.
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   // Next assets expose the deployment prefix, including GitHub Pages subpaths.
   const script = document.querySelector<HTMLScriptElement>('script[src*="/_next/"]');
   const base = script ? new URL(script.src).pathname.split("/_next/")[0] : "";
-  pdfjs.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.min.mjs`;
-  return pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${base}/pdf-cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}/pdf-fonts/`, wasmUrl: `${base}/pdf-wasm/` }).promise;
+  pdfjs.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.${pdfjs.version}.min.mjs`;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${base}/pdf-cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}/pdf-fonts/`, wasmUrl: `${base}/pdf-wasm/` });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task.promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The PDF took too long to open. Please retry or choose another PDF.")), 30_000);
+      }),
+    ]);
+  } catch (error) {
+    void task.destroy().catch(() => {});
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 export async function renderPdfPage(pdf: PDFDocumentProxy, pageNumber: number, width: number, scale = 1.5) {
   const page = await pdf.getPage(pageNumber), natural = page.getViewport({ scale: 1 });

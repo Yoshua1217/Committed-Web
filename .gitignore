@@ -43,6 +43,7 @@ next-env.d.ts
 # Android Studio SDK path (machine-specific)
 android/local.properties
 public/pdf.worker.min.mjs
+public/pdf.worker.*.min.mjs
 public/pdf-cmaps/
 public/pdf-fonts/
 public/pdf-wasm/
