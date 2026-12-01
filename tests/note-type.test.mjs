@@ -44,7 +44,7 @@ function fixture(kind, initialSurfaces = [], content = "", remembered) {
       let tree;
       for (let i = 0; i < 4; i++) {
         cursor = 0;
-        tree = mod.exports.default({ note: { id: "n", userId: "u", initialSurface: kind, content }, children: "MAIN_TEXT_EDITOR", onSurfaceChange, onInsert: value => inserted.push(value) });
+        tree = mod.exports.default({ note: { id: "n", userId: "u", initialSurface: kind, content }, children: (surface, readContent, saveContent) => jsx("TypedEditor", { className: "ink-main-typed", surface, readContent, saveContent }), onSurfaceChange, onInsert: value => inserted.push(value) });
         effects.splice(0).forEach(effect => effect());
       }
       return tree;
@@ -63,7 +63,7 @@ test("new handwriting notes open handwriting directly with no implicit text page
   assert.deepEqual(tabs(tree).map(tab => tab.props.children[1]), ["Handwriting"]);
   assert.equal(nodes(tree, node => node.type === "InkEditor")[0].props.surface.kind, "ink");
   assert.equal(nodes(tree, node => node.props?.className === "ink-main-typed").length, 0);
-  assert.equal(f.changes.at(-1), false);
+  assert.equal(f.changes.at(-1), null);
   assert.equal(f.writes.filter(write => write.path === "surfaces" && write.value.kind === "typed").length, 0);
   assert.equal(f.writes.filter(write => write.path === "pages/handwriting").length, 1, "bootstrap creates one first page");
 });
@@ -134,7 +134,7 @@ test("text pages appear only when explicitly added to a non-text note", async ()
   tree = f.render();
   assert.equal(tabs(tree).length, 2);
   assert.equal(nodes(tree, node => node.props?.className === "ink-main-typed").length, 1);
-  assert.equal(f.changes.at(-1), true);
+  assert.equal(f.changes.at(-1), "main");
   assert.ok(f.writes.some(write => write.path === "surfaces" && write.value.id === "main"));
 });
 
@@ -218,4 +218,19 @@ test("the add menu creates whiteboard and infinite canvas independently in one n
   assert.deepEqual(tabs(tree).map(tab => tab.props.children[1]), ["Notes", "Whiteboard", "Infinite canvas"]);
   tabs(tree).find(tab => tab.props.children[1] === "Whiteboard").props.onClick();
   assert.equal(nodes(f.render(), node => node.type === "InkEditor")[0].props.surface.kind, "whiteboard");
+});
+
+test("additional typed tabs reuse the main editor and save to their own surface", () => {
+  const extra = { id: "extra", name: "Second", kind: "typed", order: 1, content: "Second draft" };
+  const f = fixture("typed", [extra], "First draft");
+  const first = nodes(f.render(), node => node.type === "TypedEditor")[0];
+  tabs(f.render())[1].props.onClick();
+  const second = nodes(f.render(), node => node.type === first.type)[0];
+  assert.equal(f.changes.at(-1), "extra");
+  assert.equal(second.props.readContent(), "Second draft");
+  second.props.saveContent("Updated draft");
+  tabs(f.render())[0].props.onClick();
+  assert.equal(nodes(f.render(), node => node.type === first.type)[0].props.surface.id, "main");
+  assert.deepEqual(f.writes.at(-1).value, { ...extra, content: "Updated draft" });
+  assert.equal(second.props.readContent(), "Updated draft");
 });

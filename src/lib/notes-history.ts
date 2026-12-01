@@ -65,7 +65,7 @@ export function noteHistoryShortcut(event: { key: string; ctrlKey: boolean; meta
   return null;
 }
 
-export function listenForNoteHistory(container: HTMLElement | null, onStep: (direction: "undo" | "redo") => void) {
+export function listenForNoteHistory(container: HTMLElement | null, onStep: (direction: "undo" | "redo") => void, allowBody = true) {
   const handleHistory = (event: KeyboardEvent) => {
     const direction = noteHistoryShortcut(event);
     if (!container || !direction || event.defaultPrevented) return;
@@ -73,6 +73,7 @@ export function listenForNoteHistory(container: HTMLElement | null, onStep: (dir
     if (!(target instanceof HTMLElement)) return;
     // Deleting a table removes its focused menu; subsequent keys target body.
     // Other inputs (including the title and search) retain their native undo.
+    if (!allowBody && !container.contains(target)) return;
     if (target !== document.body && target !== document.documentElement && (!container.contains(target) || target.closest("input, .notes-title-input"))) return;
     event.preventDefault();
     onStep(direction);

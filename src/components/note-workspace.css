@@ -243,12 +243,6 @@
 .ink-status { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--surface); color: var(--secondary); font-size: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .ink-status button { min-height: 24px; padding: 1px 7px; }
 .ink-empty { padding: 70px 20px; text-align: center; flex: 1; color: var(--secondary); }
-.ink-extra-typed { padding: 14px; }
-.ink-extra-typed textarea { min-height: 65dvh; resize: vertical; }
-/* Typed editors retain their original typography inside the shared ink UI. */
-.ink-ui .notes-markdown-editor,
-.ink-ui .ink-extra-typed textarea { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 15px; font-weight: 450; letter-spacing: -.005em; line-height: 1.82; }
-@media (max-width: 767px) { .ink-ui .ink-extra-typed textarea { font-size: 16px; } }
 .ink-pdf-text { max-height: 250px; overflow-y: auto; padding: 12px; border-bottom: 1px solid var(--border); }
 .ink-pdf-text > button { display: inline-block; margin: 2px; min-height: 28px; }
 .ink-workspace-search { padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; }
@@ -270,7 +264,6 @@
 .notes-document:has(.note-workspace) > .notes-document-meta { margin-bottom: 16px; }
 .note-workspace:not(.has-split) .ink-main-typed { width: 100%; max-width: none; margin: 0; }
 .ink-ui textarea.notes-markdown-editor { width: 100%; padding: 0 0 20vh; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 15px; font-weight: 450; letter-spacing: -.005em; line-height: 1.82; }
-.ink-ui .ink-extra-typed textarea { border: 0; border-radius: 0; background: transparent; padding: 0; }
 .has-split .ink-main-typed { padding: 16px; background: var(--background); }
 @media (max-width: 767px) { .ink-ui textarea.notes-markdown-editor { font-size: 16px; } }
 .ink-new-note-options { display: grid; gap: 10px; }
@@ -333,5 +326,4 @@
 .notes-document > .note-workspace .ink-editor > .ink-page-controls { flex-shrink: 0; }
 .notes-document > .note-workspace .ink-editor > .ink-editor-body { flex: 1; min-height: 0; }
 .notes-document > .note-workspace .ink-document-viewer > .ink-pdf-scroll { flex: 1; height: auto; min-height: 0; }
-.notes-document > .note-workspace:has(.ink-editor) .ink-main-typed,
-.notes-document > .note-workspace:has(.ink-editor) .ink-extra-typed { flex: 1; min-height: 0; overflow: auto; }
+.notes-document > .note-workspace:has(.ink-editor) .ink-main-typed { flex: 1; min-height: 0; overflow: auto; }

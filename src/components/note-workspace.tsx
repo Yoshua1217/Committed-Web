@@ -1,12 +1,11 @@
 "use client";
-import { DrawingBlockContext, DrawingInsertButton } from "./drawing-block-context";
+import { DrawingBlockContext } from "./drawing-block-context";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import { MarkdownNote } from "@/lib/notes-service";
 import { Course, DEFAULT_INK_PREFERENCES, InkPage, InkPreferences, NoteSurface, WHITEBOARD_PAPER, courseForNotebook, newPage, uid } from "@/lib/ink-model";
 import { coursesPath, duplicateSurface, listenInk, pagePath, saveInk, saveInkPreferences, subscribeInkPreferences, surfacePath, uploadNoteFile } from "@/lib/ink-service";
-import NotesMarkdown from "./notes-markdown";
 import { openPdf } from "@/lib/note-pdf";
 import "./note-workspace.css";
 import { readSurfaceDrafts, storeSurfaceDrafts, SurfaceDraft } from "@/lib/notes-local-drafts";
@@ -15,7 +14,7 @@ import { bindInkTabScroll } from "@/lib/ink-scroll";
 const InkEditor = dynamic(() => import("./ink-editor"), { ssr: false, loading: () => <div className="ink-empty">Opening writing tools…</div> });
 const CanvasPage = dynamic(() => import("./canvas-page"), { ssr: false, loading: () => <div className="ink-empty">Opening canvas…</div> });
 const MAIN: NoteSurface = { id: "main", kind: "typed", name: "Notes", order: -1 };
-export default function NoteWorkspace({ note, calendarId, children, onInsert, onSurfaceChange, onExportSurfaces, headerTarget }: { onExportSurfaces?: (value: { noteId: string; surfaces: NoteSurface[] }) => void; headerTarget?: HTMLDivElement | null; note: MarkdownNote; calendarId?: string | null; children: ReactNode; onInsert: (markdown: string) => void; onSurfaceChange: (isTyped: boolean) => void }) {
+export default function NoteWorkspace({ note, calendarId, children, onInsert, onSurfaceChange, onExportSurfaces, headerTarget }: { onExportSurfaces?: (value: { noteId: string; surfaces: NoteSurface[] }) => void; headerTarget?: HTMLDivElement | null; note: MarkdownNote; calendarId?: string | null; children: (surface: NoteSurface, readContent: () => string, saveContent: (value: string) => void, standalone: boolean) => ReactNode; onInsert: (markdown: string) => void; onSurfaceChange: (surfaceId: string | null) => void }) {
 
   const [syncStatusTarget, setSyncStatusTarget] = useState<HTMLDivElement | null>(null);
   const tabbarRef = useRef<HTMLDivElement>(null);
@@ -31,11 +30,12 @@ export default function NoteWorkspace({ note, calendarId, children, onInsert, on
   const [preferencesLoaded, setPreferencesLoaded] = useState(false), [coursesLoaded, setCoursesLoaded] = useState(false);
   const history = useRef<string[]>([]), [historyCount, setHistoryCount] = useState(0);
   const pendingSurfaces = useRef(new Map<string, SurfaceDraft>()), surfaceRevision = useRef(Date.now());
+  const latestSurfaces = useRef(new Map<string, NoteSurface>());
   const fail = useCallback((e: Error) => setMessage(e.message), []);
   useEffect(() => {
     const recovered = readSurfaceDrafts(note.userId, note.id); pendingSurfaces.current = new Map(recovered.map(d => [d.surface.id, d]));
     for (const draft of recovered) void saveInk(surfacePath(note.id), draft.surface).then(() => { if (pendingSurfaces.current.get(draft.surface.id)?.revision === draft.revision) pendingSurfaces.current.delete(draft.surface.id); storeSurfaceDrafts(note.userId, note.id, [...pendingSurfaces.current.values()]); }).catch(fail);
-    const stop = listenInk<NoteSurface>(surfacePath(note.id), values => { const merged = new Map(values.map(s => [s.id, s])); for (const draft of pendingSurfaces.current.values()) merged.set(draft.surface.id, draft.surface); setSurfaces([...merged.values()].sort((a, b) => a.order - b.order)); setLoaded(true); }, fail);
+    const stop = listenInk<NoteSurface>(surfacePath(note.id), values => { const merged = new Map(values.map(s => [s.id, s])); for (const draft of pendingSurfaces.current.values()) merged.set(draft.surface.id, draft.surface); latestSurfaces.current = merged; setSurfaces([...merged.values()].sort((a, b) => a.order - b.order)); setLoaded(true); }, fail);
     const stopPrefs = subscribeInkPreferences(note.userId, value => { preferencesRef.current = value; setPreferences(value); setPreferencesLoaded(true); }, fail);
     const stopCourses = listenInk<Course>(coursesPath(note.userId), values => { setCourses(values); setCoursesLoaded(true); }, fail);
     const requested = new URLSearchParams(location.search).get("surface");
@@ -58,9 +58,11 @@ export default function NoteWorkspace({ note, calendarId, children, onInsert, on
     const delta = inner.left < outer.left ? inner.left - outer.left : inner.right > outer.right ? inner.right - outer.right : 0;
     if (delta) strip.scrollBy({ left: delta, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [activeTab?.id, headerTarget]);
-  useEffect(() => { onSurfaceChange(activeTab?.id === "main" && !second); }, [activeTab?.id, second, onSurfaceChange]);
+  const visibleTypedId = activeTab?.kind === "typed" ? activeTab.id : tabs.find(tab => tab.id === second && tab.kind === "typed")?.id ?? null;
+  useEffect(() => { onSurfaceChange(visibleTypedId); }, [visibleTypedId, onSurfaceChange]);
   const select = (id: string) => { if (id === second) setSecond(activeTab?.id ?? ""); if (activeTab && id !== activeTab?.id) history.current.push(activeTab?.id); setHistoryCount(history.current.length); setActive(id); localStorage.setItem(`ink-surface:${note.userId}:${note.id}`, id); };
   const saveSurface = (surface: NoteSurface) => {
+    latestSurfaces.current.set(surface.id, surface);
     const revision = ++surfaceRevision.current; pendingSurfaces.current.set(surface.id, { surface, revision });
     if (!storeSurfaceDrafts(note.userId, note.id, [...pendingSurfaces.current.values()])) setMessage("Device draft storage is full. Keep this tab open until syncing completes.");
     setSurfaces(current => [...current.filter(s => s.id !== surface.id), surface].sort((a, b) => a.order - b.order));
@@ -112,7 +114,10 @@ export default function NoteWorkspace({ note, calendarId, children, onInsert, on
     setResults(found); if (!found.length) setMessage("No matches in typed text, page labels, or indexed PDF pages.");
   };
   const sendToText = () => { if (send === null) return; if (sendTarget === "main") { if (!hasMain) saveSurface({ ...MAIN }); onInsert(send); } else { const target = all.find(s => s.id === sendTarget); if (target) saveSurface({ ...target, content: `${target.content ?? ""}\n\n${send}` }); } select(sendTarget); setSend(null); setMessage("Inserted into typed notes."); };
-  const render = (tab: NoteSurface) => tab.id === "main" ? <div className="ink-main-typed">{children}</div> : tab.kind === "typed" ? <ExtraTyped key={tab.id} surface={tab} onChange={saveSurface} /> : tab.kind === "canvas" ? <CanvasPage key={tab.id} noteId={note.id} userId={note.userId} surface={tab} preferences={preferences} onPreferences={changePreferences} syncStatusTarget={tab.id === activeTab?.id ? syncStatusTarget : undefined} /> : <InkEditor syncStatusTarget={tab.id === activeTab?.id ? syncStatusTarget : undefined} key={tab.id} userId={note.userId} noteId={note.id} surface={tab} preferences={preferences} onPreferences={changePreferences} courses={courses} defaultPaper={paper} onSend={value => { setSend(value); setSendTarget("main"); }} />;
+  const render = (tab: NoteSurface) => tab.kind === "typed" ? children(tab,
+    () => latestSurfaces.current.get(tab.id)?.content ?? "",
+    content => { const latest = latestSurfaces.current.get(tab.id); if (latest) saveSurface({ ...latest, content }); },
+    !second) : tab.kind === "canvas" ? <CanvasPage key={tab.id} noteId={note.id} userId={note.userId} surface={tab} preferences={preferences} onPreferences={changePreferences} syncStatusTarget={tab.id === activeTab?.id ? syncStatusTarget : undefined} /> : <InkEditor syncStatusTarget={tab.id === activeTab?.id ? syncStatusTarget : undefined} key={tab.id} userId={note.userId} noteId={note.id} surface={tab} preferences={preferences} onPreferences={changePreferences} courses={courses} defaultPaper={paper} onSend={value => { setSend(value); setSendTarget("main"); }} />;
   const createDrawing = () => {
     const id = `drawing-${uid()}`, surface: NoteSurface = { id, name: "Drawing", kind: "canvas", order: Date.now(), hidden: true };
     saveSurface(surface);
@@ -147,9 +152,4 @@ export default function NoteWorkspace({ note, calendarId, children, onInsert, on
     {managed && <div className="ink-modal-scrim"><section className="ink-dialog" role="dialog" aria-modal="true" aria-label="Surface options"><h2>{managed.name}</h2><label>Tab name<input value={rename} onChange={e => setRename(e.target.value)} /></label><div className="ink-actions"><button className="ink-primary" onClick={() => { saveSurface({ ...managed, name: rename.trim() || managed.name }); setManage(null); }}>Rename</button><button onClick={() => { if (managed.id === "main") void duplicateSurface(note.id, { ...managed, content: note.content }).then(s => select(s.id)).catch(fail); else { setBusy(true); void duplicateSurface(note.id, managed).then(s => select(s.id)).catch(fail).finally(() => setBusy(false)); } setManage(null); }}>Duplicate</button>{managed.kind === "pdf" && <button disabled={busy} onClick={() => { setReplaceTarget(managed); setManage(null); fileRef.current?.click(); }}>Replace PDF</button>}{managed.id !== "main" && <><button onClick={() => { saveSurface({ ...managed, hidden: true }); setActive("main"); setSecond(""); setManage(null); }}>Close tab</button><button onClick={() => { saveSurface({ ...managed, deleted: true }); setActive("main"); setSecond(""); setManage(null); setMessage("Tab moved to Recently deleted. Restore it from +."); }}>Delete tab</button></>}<button onClick={() => setManage(null)}>Cancel</button></div><p>Closed and deleted surfaces can be restored from the + menu.</p></section></div>}
     {send !== null && <div className="ink-modal-scrim"><section className="ink-dialog" role="dialog" aria-modal="true" aria-label="Insert into typed notes"><h2>Insert into typed notes</h2><select aria-label="Destination typed tab" value={sendTarget} onChange={e => setSendTarget(e.target.value)}>{!hasMain && <option value="main">New typed notes</option>}{all.filter(t => t.kind === "typed" && !t.deleted).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select><p>The selection will be inserted at your last cursor position in Notes, or appended to another typed tab.</p><div className="ink-actions"><button className="ink-primary" onClick={sendToText}>Insert</button><button onClick={() => setSend(null)}>Cancel</button></div></section></div>}
   </section></DrawingBlockContext.Provider>;
-}
-
-function ExtraTyped({ surface, onChange }: { surface: NoteSurface; onChange: (s: NoteSurface) => void }) {
-  const [preview, setPreview] = useState(false);
-  return <div className="ink-extra-typed"><div className="ink-actions"><DrawingInsertButton onInsert={source => { onChange({ ...surface, content: `${surface.content ?? ""}${source}` }); setPreview(true); }} /><button aria-pressed={!preview} onClick={() => setPreview(false)}>Write</button><button aria-pressed={preview} onClick={() => setPreview(true)}>Preview</button></div>{preview ? <NotesMarkdown content={surface.content ?? ""} onContentChange={content => onChange({ ...surface, content })} /> : <textarea aria-label={`${surface.name} content`} placeholder="Start typing… Markdown is supported." value={surface.content ?? ""} onChange={e => onChange({ ...surface, content: e.target.value })} />}</div>;
 }

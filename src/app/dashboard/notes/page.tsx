@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth-context";
 import { sizeNoteEditor } from "@/lib/notes-editor-sizing";
 import {
@@ -373,7 +374,8 @@ export default function NotesPage() {
     setNoteKinds(current => current[key] === kind ? current : { ...current, [key]: kind });
   }, []);
   const iconForNote = (note: MarkdownNote) => noteKindIcon(note.initialSurface === "pdf" ? "pdf" : noteKinds[`${note.userId}:${note.id}`] ?? noteKind(note));
-  const [typedSurfaceActive, setTypedSurfaceActive] = useState(true);
+  const [typedSurfaceId, setTypedSurfaceId] = useState<string | null>("main");
+  const typedSurfaceActive = typedSurfaceId !== null;
   const [documentControlsCollapsed, setDocumentControlsCollapsed] = useState(false);
   const collapseDocumentControlsRef = useRef<HTMLButtonElement>(null);
   const restoreDocumentControlsRef = useRef<HTMLButtonElement>(null);
@@ -382,6 +384,7 @@ export default function NotesPage() {
     requestAnimationFrame(() => (collapsed ? restoreDocumentControlsRef : collapseDocumentControlsRef).current?.focus());
   };
 
+  const [editorShell, setEditorShell] = useState<HTMLElement | null>(null);
   const [workspaceHeaderTarget, setWorkspaceHeaderTarget] = useState<HTMLDivElement | null>(null);
   const [copyingWorkspace, setCopyingWorkspace] = useState(false);
   const lastTypedCursorRef = useRef(0);
@@ -403,20 +406,12 @@ export default function NotesPage() {
   const [sidebarWidth, setSidebarWidth] = useState(282);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [calendars, setCalendars] = useState<SyncedGoogleCalendar[]>([]);
-  const [slashRange, setSlashRange] = useState<{ start: number; end: number; query: string } | null>(null);
-  const [tableRange, setTableRange] = useState<{ start: number; end: number; noteId: string } | null>(null);
-  const [linkRange, setLinkRange] = useState<{ start: number; end: number; query: string } | null>(null);
-  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>({ left: 320, top: 280 });
-  const [menuIndex, setMenuIndex] = useState(0);
   const [importTargetId, setImportTargetId] = useState("");
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [imageUploadNotice, setImageUploadNotice] = useState<{ message: string; error?: boolean } | null>(null);
   const [copiedGuideId, setCopiedGuideId] = useState<string | null>(null);
-  const editorRef = useRef<HTMLTextAreaElement>(null);
   const documentScrollRef = useRef<HTMLDivElement>(null);
-  const livePreviewScrollRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
   const initializedForUserRef = useRef<string | null>(null);
   const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const inFlightSaveCountsRef = useRef<Map<string, number>>(new Map());
@@ -638,34 +633,11 @@ export default function NotesPage() {
   const folderMap = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
   const notebooks = folders.filter((folder) => folder.kind === "notebook");
   const activeNote = notes.find((note) => note.id === selectedNoteId) ?? notes[0] ?? null;
+  const typedContent = typedSurfaceId === "main" ? activeNote?.content : exportSurfaces?.noteId === activeNote?.id
+    ? exportSurfaces?.surfaces.find(surface => surface.id === typedSurfaceId)?.content : "";
   const effectiveFolderId = selectedFolderId ?? activeNote?.folderId ?? notebooks[0]?.id ?? null;
   const activeFolder = effectiveFolderId ? folderMap.get(effectiveFolderId) ?? null : null;
   const calendarMap = useMemo(() => new Map(calendars.map((calendar) => [calendar.id, calendar])), [calendars]);
-  const activeNoteHeadings = useMemo(() => collectMarkdownHeadings(activeNote?.content ?? "", "notes-active"), [activeNote?.content]);
-
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (!editor || editorMode !== "write" || !typedSurfaceActive) return;
-    const resize = () => {
-      sizeNoteEditor(editor);
-      const container = documentScrollRef.current;
-      if (!container || document.activeElement !== editor) return;
-      const caret = caretAnchor(editor, false);
-      const bounds = container.getBoundingClientRect();
-      const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
-      const bottom = Math.min(bounds.bottom, window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight);
-      if (caret.top + lineHeight > bottom - 24) container.scrollTop += caret.top + lineHeight - bottom + 24;
-      else if (caret.top < bounds.top + 12) container.scrollTop -= bounds.top + 12 - caret.top;
-    };
-    resize();
-    let width = editor.getBoundingClientRect().width;
-    const observer = new ResizeObserver(() => {
-      const nextWidth = editor.getBoundingClientRect().width;
-      if (nextWidth !== width) { width = nextWidth; resize(); }
-    });
-    observer.observe(editor);
-    return () => observer.disconnect();
-  }, [activeNote?.id, activeNote?.content, editorMode, typedSurfaceActive]);
 
   useEffect(() => {
     if (!user || !foldersLoaded || !notesLoaded || !notes.length || restoredLastNoteForUserRef.current === user.uid) return;
@@ -726,27 +698,15 @@ export default function NotesPage() {
     saveTimersRef.current.set(note.id, timer);
   }, []);
 
-  const updateActiveNote = useCallback((patch: Partial<MarkdownNote>, historyGroup: string | null = null, replay = false) => {
+  const updateActiveNote = useCallback((patch: Partial<MarkdownNote>) => {
     if (!activeNote) return;
     const currentNote = notesRef.current.find((note) => note.id === activeNote.id) ?? activeNote;
-    if (patch.content !== undefined && !replay) contentHistoryRef.current.record(`${currentNote.userId}:${currentNote.id}`, currentNote.content, patch.content, historyGroup);
     const nextNote = { ...currentNote, ...patch, updatedAt: actionTimestamp() };
     notesRef.current = notesRef.current.map((note) => note.id === nextNote.id ? nextNote : note);
     setNotes((current) => current.map((note) => note.id === nextNote.id ? nextNote : note));
     scheduleSave(nextNote);
   }, [activeNote, scheduleSave]);
 
-  useEffect(() => {
-    if (!activeNote || !typedSurfaceActive || searchOpen || settingsOpen || tableRange || notePendingDelete) return;
-    return listenForNoteHistory(documentScrollRef.current, (direction) => {
-      const current = notesRef.current.find((note) => note.id === activeNote.id) ?? activeNote;
-      const content = contentHistoryRef.current.step(`${current.userId}:${current.id}`, current.content, direction);
-      if (content === null) return;
-      updateActiveNote({ content }, null, true);
-      setSlashRange(null);
-      setLinkRange(null);
-    });
-  }, [activeNote, typedSurfaceActive, notePendingDelete, searchOpen, settingsOpen, tableRange, updateActiveNote]);
 
   const selectNote = (note: MarkdownNote) => {
     setSelectedNoteId(note.id);
@@ -823,7 +783,7 @@ export default function NotesPage() {
     locallyDirtyNoteIdsRef.current.add(note.id);
     setNotes((current) => [...current, note]);
     setSelectedNoteId(note.id);
-    setTypedSurfaceActive(kind === "typed");
+    setTypedSurfaceId(kind === "typed" ? "main" : null);
     setSelectedFolderId(destination.id);
     setExpandedIds((current) => new Set(current).add(destination.id));
     setEditorMode("write");
@@ -954,98 +914,6 @@ export default function NotesPage() {
     void saveNoteFolder(next).catch(() => setSaveState("error"));
   };
 
-  const replaceEditorRange = useCallback((start: number, end: number, replacement: string, selectionStart: number, selectionEnd = selectionStart) => {
-    if (!activeNote) return;
-    const nextContent = `${activeNote.content.slice(0, start)}${replacement}${activeNote.content.slice(end)}`;
-    updateActiveNote({ content: nextContent });
-    setSlashRange(null);
-    setLinkRange(null);
-    requestAnimationFrame(() => {
-      editorRef.current?.focus();
-      editorRef.current?.setSelectionRange(start + selectionStart, start + selectionEnd);
-    });
-  }, [activeNote, updateActiveNote]);
-
-  const wrapSelection = useCallback((prefix: string, suffix: string, placeholder: string) => {
-    if (!activeNote || !editorRef.current) return;
-    const start = editorRef.current.selectionStart;
-    const end = editorRef.current.selectionEnd;
-    const selected = activeNote.content.slice(start, end);
-    const inner = selected || placeholder;
-    replaceEditorRange(start, end, `${prefix}${inner}${suffix}`, prefix.length, prefix.length + inner.length);
-  }, [activeNote, replaceEditorRange]);
-
-  const replaceUploadToken = useCallback((noteId: string, token: string, replacement: string) => {
-    const note = notesRef.current.find((item) => item.id === noteId);
-    if (!note) return;
-    contentHistoryRef.current.resolveText(`${note.userId}:${note.id}`, token, replacement);
-    if (!note.content.includes(token)) return;
-    const next = { ...note, content: note.content.replace(token, replacement), updatedAt: actionTimestamp() };
-    notesRef.current = notesRef.current.map((item) => item.id === noteId ? next : item);
-    setNotes(notesRef.current);
-    scheduleSave(next);
-  }, [scheduleSave]);
-
-  const insertImageFiles = useCallback(async (files: File[], start?: number, end?: number) => {
-    if (!activeNote || !user || !files.length) return;
-    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
-    if (!imageFiles.length) {
-      showImageNotice("Choose a PNG, JPEG, WebP, or GIF image.", true);
-      return;
-    }
-
-    const noteAtStart = activeNote;
-    const rangeStart = start ?? editorRef.current?.selectionStart ?? noteAtStart.content.length;
-    const rangeEnd = end ?? editorRef.current?.selectionEnd ?? rangeStart;
-    const uploads = imageFiles.map((file) => {
-      const uploadId = generateNotesId();
-      const alt = (file.name || "Pasted image").replace(/[\[\]()]/g, " ").replace(/\s+/g, " ").trim();
-      return { file, token: `![Uploading ${alt}…](note-upload://${uploadId})` };
-    });
-    const leadingBreak = rangeStart > 0 && noteAtStart.content[rangeStart - 1] !== "\n" ? "\n" : "";
-    const trailingBreak = rangeEnd < noteAtStart.content.length && noteAtStart.content[rangeEnd] !== "\n" ? "\n" : "";
-    const insertion = `${leadingBreak}${uploads.map((upload) => upload.token).join("\n")}${trailingBreak}`;
-    replaceEditorRange(rangeStart, rangeEnd, insertion, insertion.length);
-
-    const progress = uploads.map(() => 0);
-    setImageUploadNotice({ message: `Uploading ${uploads.length === 1 ? "image" : `${uploads.length} images`}… 0%` });
-    const results = await Promise.allSettled(uploads.map(async (upload, index) => {
-      const uploaded = await uploadNoteImage(user.uid, noteAtStart.id, upload.file, (percent) => {
-        progress[index] = percent;
-        const overall = Math.round(progress.reduce((sum, value) => sum + value, 0) / progress.length);
-        setImageUploadNotice({ message: `Uploading ${uploads.length === 1 ? "image" : `${uploads.length} images`}… ${overall}%` });
-      });
-      replaceUploadToken(noteAtStart.id, upload.token, `![${uploaded.altText}](${uploaded.downloadUrl})`);
-    }));
-
-    const failed = results.filter((result) => result.status === "rejected").length;
-    uploads.forEach((upload, index) => {
-      if (results[index].status === "rejected") replaceUploadToken(noteAtStart.id, upload.token, "");
-    });
-    if (failed) {
-      const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-      const reason = firstFailure?.reason instanceof Error ? firstFailure.reason.message : "The upload failed.";
-      showImageNotice(`${failed} image${failed === 1 ? "" : "s"} could not be added. ${reason}`, true);
-    } else {
-      showImageNotice(`${uploads.length} image${uploads.length === 1 ? "" : "s"} added.`);
-    }
-  }, [activeNote, replaceEditorRange, replaceUploadToken, showImageNotice, user]);
-
-  const handleEditorPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => Boolean(file));
-    if (!files.length) return;
-    event.preventDefault();
-    void insertImageFiles(files, event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
-  };
-
-  const handleImageInput = (event: ChangeEvent<HTMLInputElement>) => {
-    if (event.target.files?.length) void insertImageFiles(Array.from(event.target.files));
-    event.target.value = "";
-  };
-
   const copyGuideSyntax = async (id: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -1063,171 +931,6 @@ export default function NotesPage() {
     window.setTimeout(() => setCopiedGuideId((current) => current === id ? null : current), 1_700);
   };
 
-  const filteredCommands = useMemo(() => {
-    const query = slashRange?.query.toLocaleLowerCase() ?? "";
-    return SLASH_COMMANDS
-      .filter((command) => `${command.id} ${command.label} ${command.keywords}`.toLocaleLowerCase().includes(query))
-      .sort((a, b) => Number(b.id === query) - Number(a.id === query)
-        || Number(b.id.startsWith(query)) - Number(a.id.startsWith(query)));
-  }, [slashRange]);
-
-  const linkResults = useMemo(() => notes
-    .filter((note) => note.id !== activeNote?.id && matchesNote(note, linkRange?.query ?? ""))
-    .slice(0, 8), [activeNote?.id, linkRange?.query, notes]);
-
-  const executeSlashCommand = (command: SlashCommand | undefined) => {
-    if (!command || !slashRange) return;
-    if (command.kind === "table") {
-      if (activeNote) setTableRange({ start: slashRange.start, end: slashRange.end, noteId: activeNote.id });
-      setSlashRange(null);
-      setLinkRange(null);
-      return;
-    }
-    if (command.kind === "image") {
-      replaceEditorRange(slashRange.start, slashRange.end, "", 0);
-      window.setTimeout(() => imageInputRef.current?.click(), 0);
-      return;
-    }
-    const content = activeNote?.content ?? "";
-    const lineStart = content.lastIndexOf("\n", slashRange.start - 1) + 1;
-    const prefix = content.slice(lineStart, slashRange.start);
-    const insideMath = hasOddUnescapedMarker(prefix, "$")
-      && !hasOddUnescapedMarker(prefix, "`")
-      && !isInsideFencedCode(content, slashRange.start);
-    // Nested expressions share the surrounding formula's dollar delimiters.
-    const value = insideMath && command.value.startsWith("$") && command.value.endsWith("$")
-      ? command.value.slice(1, -1)
-      : command.value;
-    const placeholderStart = command.placeholder ? value.indexOf(command.placeholder) : value.length;
-    const selectionStart = placeholderStart >= 0 ? placeholderStart : value.length;
-    replaceEditorRange(slashRange.start, slashRange.end, value, selectionStart, selectionStart + (command.placeholder?.length ?? 0));
-  };
-
-  const selectInternalLink = (note: MarkdownNote) => {
-    if (!linkRange) return;
-    const value = `[[${note.title}]]`;
-    replaceEditorRange(linkRange.start, linkRange.end, value, value.length);
-  };
-
-  const refreshFloatingMenu = (textarea: HTMLTextAreaElement) => {
-    requestAnimationFrame(() => setMenuAnchor(caretAnchor(textarea)));
-  };
-
-  const handleEditorChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
-    const value = event.target.value;
-    const cursor = event.target.selectionStart;
-    updateActiveNote({ content: value }, "source");
-    const lineStart = value.lastIndexOf("\n", cursor - 1) + 1;
-    const beforeCursor = value.slice(lineStart, cursor);
-    const insideMath = hasOddUnescapedMarker(beforeCursor, "$")
-      && !hasOddUnescapedMarker(beforeCursor, "`")
-      && !isInsideFencedCode(value, cursor);
-    const slashMatch = beforeCursor.match(insideMath
-      ? /()\/([a-zA-Z0-9]*)$/
-      : /(^|\s)\/([a-zA-Z0-9]*)$/);
-    const linkMatch = beforeCursor.match(/\[\[([^\]]*)$/);
-    if (slashMatch) {
-      const commandStart = lineStart + (slashMatch.index ?? 0) + slashMatch[1].length;
-      setSlashRange({ start: commandStart, end: cursor, query: slashMatch[2] });
-      setLinkRange(null);
-      setMenuIndex(0);
-      refreshFloatingMenu(event.target);
-    } else if (linkMatch) {
-      setLinkRange({ start: lineStart + (linkMatch.index ?? 0), end: cursor, query: linkMatch[1] });
-      setSlashRange(null);
-      setMenuIndex(0);
-      refreshFloatingMenu(event.target);
-    } else {
-      setSlashRange(null);
-      setLinkRange(null);
-    }
-  };
-
-  const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (!activeNote) return;
-    const key = event.key.toLocaleLowerCase();
-    if ((event.ctrlKey || event.metaKey) && ["b", "i", "u"].includes(key)) {
-      event.preventDefault();
-      if (key === "b") wrapSelection("**", "**", "bold text");
-      if (key === "i") wrapSelection("*", "*", "italic text");
-      if (key === "u") wrapSelection("<u>", "</u>", "underlined text");
-      return;
-    }
-    if ((slashRange || linkRange) && ["arrowdown", "arrowup"].includes(key)) {
-      event.preventDefault();
-      const length = slashRange ? filteredCommands.length : linkResults.length;
-      setMenuIndex((current) => key === "arrowdown" ? (current + 1) % Math.max(1, length) : (current - 1 + Math.max(1, length)) % Math.max(1, length));
-      return;
-    }
-    if (event.key === "Escape" && (slashRange || linkRange)) {
-      event.preventDefault();
-      setSlashRange(null);
-      setLinkRange(null);
-      return;
-    }
-    if (event.key === "Enter" && slashRange) {
-      event.preventDefault();
-      executeSlashCommand(filteredCommands[menuIndex] ?? filteredCommands[0]);
-      return;
-    }
-    if (event.key === "Enter" && linkRange && linkResults.length) {
-      event.preventDefault();
-      selectInternalLink(linkResults[menuIndex] ?? linkResults[0]);
-      return;
-    }
-    const textarea = event.currentTarget;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const lineStart = activeNote.content.lastIndexOf("\n", start - 1) + 1;
-    const currentLine = activeNote.content.slice(lineStart, start);
-    if (event.key === "Tab") {
-      event.preventDefault();
-      if (start === end && activeNote.content.slice(start).startsWith("^{exponent}$")) {
-        textarea.setSelectionRange(start + 2, start + 10);
-        return;
-      }
-      replaceEditorRange(start, end, "  ", 2);
-      return;
-    }
-    if (event.key === " " && start === end) {
-      const exponentMatch = currentLine.match(/(^|[\s(])(\d+(?:\.\d+)?)\^([+-]?\d+(?:\.\d+)?)$/);
-      if (exponentMatch) {
-        const tokenOffset = (exponentMatch.index ?? 0) + exponentMatch[1].length;
-        const tokenStart = lineStart + tokenOffset;
-        const inlinePrefix = currentLine.slice(0, tokenOffset);
-        const insideInlineCode = hasOddUnescapedMarker(inlinePrefix, "`");
-        const insideInlineMath = hasOddUnescapedMarker(inlinePrefix, "$");
-        if (!insideInlineCode && !insideInlineMath && !isInsideFencedCode(activeNote.content, tokenStart)) {
-          event.preventDefault();
-          const formatted = `$${exponentMatch[2]}^{${exponentMatch[3]}}$ `;
-          replaceEditorRange(tokenStart, start, formatted, formatted.length);
-          return;
-        }
-      }
-    }
-    if (event.key === " " && /^(\[\]|\[ \])$/.test(currentLine)) {
-      event.preventDefault();
-      replaceEditorRange(lineStart, end, "- [ ] ", 6);
-      return;
-    }
-    if (event.key !== "Enter" || event.shiftKey) return;
-    if (/^\s*```\s*$/.test(currentLine)) {
-      event.preventDefault();
-      replaceEditorRange(start, end, "\n\n```", 1);
-      return;
-    }
-    const continuation = currentLine.match(/^(\s*)(- \[ \] |[-*] |(\d+)\. |> )(.*)$/);
-    if (!continuation) return;
-    event.preventDefault();
-    const marker = continuation[2];
-    const trailingText = continuation[4];
-    if (!trailingText.trim()) {
-      replaceEditorRange(lineStart, end, "", 0);
-      return;
-    }
-    const nextMarker = continuation[3] ? `${Number(continuation[3]) + 1}. ` : marker;
-    replaceEditorRange(start, end, `\n${continuation[1]}${nextMarker}`, nextMarker.length + continuation[1].length + 1);
-  };
 
   const sidebarResults = notes.filter((note) => matchesNote(note, sidebarQuery)).slice(0, 20);
   const globalResults = notes.filter((note) => matchesNote(note, searchQuery)).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1411,7 +1114,7 @@ export default function NotesPage() {
       <button type="button" className="notes-sidebar-resizer" aria-label="Resize notes navigation" title="Drag to resize sidebar" onPointerDown={beginSidebarResize} />
     </aside>
 
-    <main className={`notes-editor-shell${documentControlsCollapsed ? " is-document-controls-collapsed" : ""}`}>
+    <main ref={setEditorShell} className={`notes-editor-shell${documentControlsCollapsed ? " is-document-controls-collapsed" : ""}`}>
       <header className="notes-editor-toolbar">
         <div className="notes-editor-toolbar-left">
           <button type="button" className="notes-mobile-sidebar" aria-label="Open notes navigation" onClick={() => { setSidebarCollapsed(false); setSidebarOpen(true); }}>{icon("dock_to_right", 20)}</button>
@@ -1458,7 +1161,7 @@ export default function NotesPage() {
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                editorRef.current?.focus();
+                documentScrollRef.current?.querySelector<HTMLTextAreaElement>(".notes-markdown-editor")?.focus();
               }
             }}
             placeholder="Untitled"
@@ -1467,64 +1170,36 @@ export default function NotesPage() {
           <button type="button" ref={collapseDocumentControlsRef} className="notes-document-controls-collapse" aria-label="Hide document title and toolbar" title="Hide document title and toolbar" aria-expanded={true} onClick={() => toggleDocumentControls(true)}>{icon("expand_less", 20)}</button>
           </div>
           <div className="notes-document-meta">
-            {typedSurfaceActive && <span>{activeNote.content.trim() ? activeNote.content.trim().split(/\s+/).length : 0} words</span>}
+            {typedSurfaceActive && <span>{typedContent?.trim() ? typedContent.trim().split(/\s+/).length : 0} words</span>}
             <span>Edited {new Date(activeNote.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
             <span>{typedSurfaceActive ? "Markdown" : activeNote.initialSurface === "pdf" ? "PDF" : activeNote.initialSurface === "whiteboard" ? "Whiteboard" : activeNote.initialSurface === "canvas" ? "Infinite canvas" : activeNote.initialSurface === "ink" ? "Handwritten pages" : "Pages"}</span>
           </div>
-          <NoteWorkspace onExportSurfaces={captureSurfaces} headerTarget={workspaceHeaderTarget} key={`${activeNote.id}:${workspaceVersion}`} note={activeNote} calendarId={folderMap.get(activeNote.notebookId)?.calendarId} onSurfaceChange={setTypedSurfaceActive} onInsert={(markdown) => {
+          <NoteWorkspace onExportSurfaces={captureSurfaces} headerTarget={workspaceHeaderTarget} key={`${activeNote.id}:${workspaceVersion}`} note={activeNote} calendarId={folderMap.get(activeNote.notebookId)?.calendarId} onSurfaceChange={setTypedSurfaceId} onInsert={(markdown) => {
             if (markdown.includes("committed-drawing:")) setFormattedPreviewOpen(true);
             const cursor = Math.min(lastTypedCursorRef.current, activeNote.content.length);
-            updateActiveNote({ content: `${activeNote.content.slice(0, cursor)}\n\n${markdown}\n\n${activeNote.content.slice(cursor)}` });
+            const content = `${activeNote.content.slice(0, cursor)}\n\n${markdown}\n\n${activeNote.content.slice(cursor)}`;
+            contentHistoryRef.current.record(JSON.stringify([activeNote.userId, activeNote.id, "main"]), activeNote.content, content);
+            updateActiveNote({ content });
             setEditorMode("write");
           }}>
-          {editorMode === "write" ? <div className="notes-editor-area">
-            <div className="notes-format-strip" aria-label="Text formatting">
-              <DrawingInsertButton />
-              <button type="button" onClick={() => wrapSelection("**", "**", "bold text")} title="Bold (Ctrl+B)">{icon("format_bold", 18)}</button>
-              <button type="button" onClick={() => wrapSelection("*", "*", "italic text")} title="Italic (Ctrl+I)">{icon("format_italic", 18)}</button>
-              <button type="button" onClick={() => wrapSelection("<u>", "</u>", "underlined text")} title="Underline (Ctrl+U)">{icon("format_underlined", 18)}</button>
-              <button type="button" onClick={() => wrapSelection("~~", "~~", "struck text")} title="Strikethrough">{icon("strikethrough_s", 18)}</button>
-              <span />
-              <button type="button" onClick={() => wrapSelection("`", "`", "inline code")} title="Inline code">{icon("data_object", 18)}</button>
-              <button type="button" onClick={() => wrapSelection("[", "](https://)", "link text")} title="Link">{icon("link", 18)}</button>
-            </div>
-            <div className={`notes-compose-grid${formattedPreviewOpen ? "" : " is-preview-closed"}`}>
-              <div className="notes-source-pane">
-                <textarea
-                  ref={editorRef}
-                  className="notes-markdown-editor"
-                  value={activeNote.content}
-                  onChange={handleEditorChange}
-                  onKeyDown={handleEditorKeyDown}
-                  onPaste={handleEditorPaste}
-                  onBlur={(event) => { lastTypedCursorRef.current = event.currentTarget.selectionStart; }}
-                  onClick={(event) => refreshFloatingMenu(event.currentTarget)}
-                  placeholder={'Start writing…\n\nType "/" for commands or "[[" to link a note.'}
-                  spellCheck
-                  aria-label="Markdown note content"
-                />
-              </div>
-              {formattedPreviewOpen && <aside className="notes-live-preview has-fast-scroll" id="notes-live-preview-scroll" ref={livePreviewScrollRef} aria-label="Live formatted preview">
-                <div className="notes-live-preview-heading"><small>Formatted preview</small></div>
-                {activeNote.content.trim()
-                  ? <NotesMarkdown key={activeNote.id} content={activeNote.content} headingIdPrefix="notes-active" onContentChange={(content, group) => updateActiveNote({ content }, group)} />
-                  : <p className="notes-live-preview-empty">Your formulas, fractions, chemistry, and formatting will appear here as you type.</p>}
-              </aside>}
-            </div>
-            <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={handleImageInput} />
-          </div> : <NotesMarkdown key={activeNote.id} content={activeNote.content} headingIdPrefix="notes-active" onContentChange={(content, group) => updateActiveNote({ content }, group)} />}
+            {(surface, readSurface, saveSurface, standalone) => <TypedEditor
+              key={surface.id}
+              noteId={activeNote.id} userId={activeNote.userId} surfaceId={surface.id}
+              content={surface.id === "main" ? activeNote.content : surface.content ?? ""}
+              readContent={surface.id === "main" ? () => notesRef.current.find(note => note.id === activeNote.id)?.content ?? "" : readSurface}
+              saveContent={surface.id === "main" ? content => updateActiveNote({ content }) : saveSurface}
+              history={contentHistoryRef.current} notes={notes} iconForNote={iconForNote}
+              editorMode={editorMode} formattedPreviewOpen={formattedPreviewOpen} setFormattedPreviewOpen={setFormattedPreviewOpen}
+              editorShell={editorShell} documentScrollRef={documentScrollRef} standalone={standalone}
+              historyBlocked={Boolean(searchOpen || settingsOpen || notePendingDelete)}
+              onCursor={cursor => { if (surface.id === "main") lastTypedCursorRef.current = cursor; }}
+              showImageNotice={showImageNotice} setImageUploadNotice={setImageUploadNotice}
+            />}
           </NoteWorkspace>
         </article>
       </div> : <div className="notes-empty-editor">
         <div>{icon("edit_note", 34)}</div><h1>{notesLoaded ? "Choose a note" : "Opening your notes…"}</h1><p>Select a page from the sidebar or start something new.</p><button type="button" onClick={() => createNote()}>{icon("add", 18)} New note</button>
       </div>}
-      {activeNote && typedSurfaceActive && (editorMode === "preview" || formattedPreviewOpen) && <NotesFastScroll
-        headings={activeNoteHeadings}
-        scrollContainerRef={editorMode === "preview" ? documentScrollRef : livePreviewScrollRef}
-        scrollContainerId={editorMode === "preview" ? "notes-document-scroll" : "notes-live-preview-scroll"}
-        linkedScrollContainerRef={editorMode === "write" ? documentScrollRef : undefined}
-        linkedScrollContainerId={editorMode === "write" ? "notes-document-scroll" : undefined}
-      />}
     </main>
 
     {imageUploadNotice && <div className={`notes-upload-notice${imageUploadNotice.error ? " is-error" : ""}`} role="status">{imageUploadNotice.message}</div>}
@@ -1536,45 +1211,6 @@ export default function NotesPage() {
 
     {sidebarOpen && <button className="notes-sidebar-scrim" aria-label="Close notes navigation" onClick={() => setSidebarOpen(false)} />}
 
-    {tableRange && tableRange.noteId === activeNote?.id && <TableSizePicker onClose={() => { setTableRange(null); requestAnimationFrame(() => editorRef.current?.focus()); }} onInsert={(rows, columns) => {
-      const insertion = tableInsertion(activeNote.content, tableRange.start, tableRange.end, createTable(rows, columns));
-      updateActiveNote({ content: insertion.content });
-      setFormattedPreviewOpen(true);
-      setTableRange(null);
-      requestAnimationFrame(() => {
-        const tableIndex = insertion.content.slice(0, insertion.tableStart).split("\n").length - 1;
-        const table = livePreviewScrollRef.current?.querySelector<HTMLElement>(`[data-table-line="${tableIndex}"]`);
-        table?.scrollIntoView({ block: "nearest", inline: "nearest" });
-        table?.querySelector<HTMLButtonElement>("th button")?.focus();
-      });
-    }} />}
-    {slashRange && <div className="notes-command-menu" style={{ left: menuAnchor.left, top: menuAnchor.top }}>
-      <div className="notes-command-heading"><span>BLOCKS & FORMATTING</span><kbd>↑↓ Enter</kbd></div>
-      <div className="notes-command-list">
-        {filteredCommands.map((command, index) => <button
-          type="button"
-          key={command.id}
-          className={index === menuIndex ? "is-active" : ""}
-          onPointerDown={(event) => { event.preventDefault(); executeSlashCommand(command); }}
-          onMouseEnter={() => setMenuIndex(index)}
-        ><span className="notes-command-icon">{icon(command.icon, 20)}</span><span><strong>{command.label}</strong><small>{command.detail}</small></span></button>)}
-        {!filteredCommands.length && <p className="notes-command-empty">No commands match “{slashRange.query}”</p>}
-      </div>
-    </div>}
-
-    {linkRange && <div className="notes-command-menu notes-link-menu" style={{ left: menuAnchor.left, top: menuAnchor.top }}>
-      <div className="notes-command-heading"><span>LINK A NOTE</span><kbd>↑↓ Enter</kbd></div>
-      <div className="notes-command-list">
-        {linkResults.map((note, index) => <button
-          type="button"
-          key={note.id}
-          className={index === menuIndex ? "is-active" : ""}
-          onPointerDown={(event) => { event.preventDefault(); selectInternalLink(note); }}
-          onMouseEnter={() => setMenuIndex(index)}
-        ><span className="notes-command-icon">{icon(iconForNote(note), 19)}</span><span><strong>{note.title}</strong><small>{contextSnippet(note.content, linkRange.query)}</small></span></button>)}
-        {!linkResults.length && <p className="notes-command-empty">No other notes found</p>}
-      </div>
-    </div>}
 
     {searchOpen && <div className="notes-modal-layer" role="dialog" aria-modal="true" aria-label="Search all notes" onMouseDown={(event) => { if (event.currentTarget === event.target) setSearchOpen(false); }}>
       <div className="notes-search-modal">
@@ -1664,5 +1300,423 @@ export default function NotesPage() {
         </div>
       </div>
     </div>}
+  </div>;
+}
+
+interface TypedEditorProps {
+  noteId: string;
+  userId: string;
+  surfaceId: string;
+  content: string;
+  readContent: () => string;
+  saveContent: (content: string) => void;
+  history: NotesHistory;
+  notes: MarkdownNote[];
+  iconForNote: (note: MarkdownNote) => string;
+  editorMode: EditorMode;
+  formattedPreviewOpen: boolean;
+  setFormattedPreviewOpen: (open: boolean) => void;
+  documentScrollRef: React.RefObject<HTMLDivElement | null>;
+  editorShell: HTMLElement | null;
+  standalone: boolean;
+  historyBlocked: boolean;
+  onCursor: (cursor: number) => void;
+  showImageNotice: (message: string, error?: boolean) => void;
+  setImageUploadNotice: (notice: { message: string }) => void;
+}
+
+function TypedEditor({ noteId, userId, surfaceId, content, readContent, saveContent, history, notes, iconForNote,
+  editorMode, formattedPreviewOpen, setFormattedPreviewOpen, documentScrollRef, editorShell, standalone,
+  historyBlocked, onCursor, showImageNotice, setImageUploadNotice }: TypedEditorProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const cursorRef = useRef(0);
+  const historyKey = JSON.stringify([userId, noteId, surfaceId]);
+  const headingPrefix = `notes-${surfaceId}`;
+  const previewId = `notes-live-preview-${surfaceId}`;
+  const headings = useMemo(() => collectMarkdownHeadings(content, headingPrefix), [content, headingPrefix]);
+  const updateContent = useCallback((value: string, group: string | null = null) => {
+    history.record(historyKey, readContent(), value, group);
+    saveContent(value);
+  }, [history, historyKey, readContent, saveContent]);
+
+  const [slashRange, setSlashRange] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [tableRange, setTableRange] = useState<{ start: number; end: number; noteId: string } | null>(null);
+  const [linkRange, setLinkRange] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>({ left: 320, top: 280 });
+  const [menuIndex, setMenuIndex] = useState(0);
+  const livePreviewScrollRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (historyBlocked || tableRange) return;
+    return listenForNoteHistory(rootRef.current, direction => {
+      const next = history.step(historyKey, readContent(), direction);
+      if (next === null) return;
+      saveContent(next);
+      setSlashRange(null);
+      setLinkRange(null);
+    }, standalone);
+  }, [historyBlocked, tableRange, history, historyKey, readContent, saveContent, standalone]);
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || editorMode !== "write") return;
+    const resize = () => {
+      sizeNoteEditor(editor);
+      const container = documentScrollRef.current;
+      if (!container || document.activeElement !== editor) return;
+      const caret = caretAnchor(editor, false);
+      const bounds = container.getBoundingClientRect();
+      const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
+      const bottom = Math.min(bounds.bottom, window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight);
+      if (caret.top + lineHeight > bottom - 24) container.scrollTop += caret.top + lineHeight - bottom + 24;
+      else if (caret.top < bounds.top + 12) container.scrollTop -= bounds.top + 12 - caret.top;
+    };
+    resize();
+    let width = editor.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = editor.getBoundingClientRect().width;
+      if (nextWidth !== width) { width = nextWidth; resize(); }
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [content, editorMode, documentScrollRef]);
+  const replaceEditorRange = useCallback((start: number, end: number, replacement: string, selectionStart: number, selectionEnd = selectionStart) => {
+    const nextContent = `${content.slice(0, start)}${replacement}${content.slice(end)}`;
+    updateContent(nextContent);
+    setSlashRange(null);
+    setLinkRange(null);
+    requestAnimationFrame(() => {
+      editorRef.current?.focus();
+      editorRef.current?.setSelectionRange(start + selectionStart, start + selectionEnd);
+    });
+  }, [content, updateContent]);
+
+  const wrapSelection = useCallback((prefix: string, suffix: string, placeholder: string) => {
+    if (!editorRef.current) return;
+    const start = editorRef.current.selectionStart;
+    const end = editorRef.current.selectionEnd;
+    const selected = content.slice(start, end);
+    const inner = selected || placeholder;
+    replaceEditorRange(start, end, `${prefix}${inner}${suffix}`, prefix.length, prefix.length + inner.length);
+  }, [content, replaceEditorRange]);
+
+  const replaceUploadToken = useCallback((token: string, replacement: string) => {
+    history.resolveText(historyKey, token, replacement);
+    const latest = readContent();
+    if (latest.includes(token)) saveContent(latest.replace(token, replacement));
+  }, [history, historyKey, readContent, saveContent]);
+
+  const insertImageFiles = useCallback(async (files: File[], start?: number, end?: number) => {
+    if (!files.length) return;
+    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    if (!imageFiles.length) {
+      showImageNotice("Choose a PNG, JPEG, WebP, or GIF image.", true);
+      return;
+    }
+
+    const rangeStart = start ?? editorRef.current?.selectionStart ?? content.length;
+    const rangeEnd = end ?? editorRef.current?.selectionEnd ?? rangeStart;
+    const uploads = imageFiles.map((file) => {
+      const uploadId = generateNotesId();
+      const alt = (file.name || "Pasted image").replace(/[\[\]()]/g, " ").replace(/\s+/g, " ").trim();
+      return { file, token: `![Uploading ${alt}…](note-upload://${uploadId})` };
+    });
+    const leadingBreak = rangeStart > 0 && content[rangeStart - 1] !== "\n" ? "\n" : "";
+    const trailingBreak = rangeEnd < content.length && content[rangeEnd] !== "\n" ? "\n" : "";
+    const insertion = `${leadingBreak}${uploads.map((upload) => upload.token).join("\n")}${trailingBreak}`;
+    replaceEditorRange(rangeStart, rangeEnd, insertion, insertion.length);
+
+    const progress = uploads.map(() => 0);
+    setImageUploadNotice({ message: `Uploading ${uploads.length === 1 ? "image" : `${uploads.length} images`}… 0%` });
+    const results = await Promise.allSettled(uploads.map(async (upload, index) => {
+      const uploaded = await uploadNoteImage(userId, noteId, upload.file, (percent) => {
+        progress[index] = percent;
+        const overall = Math.round(progress.reduce((sum, value) => sum + value, 0) / progress.length);
+        setImageUploadNotice({ message: `Uploading ${uploads.length === 1 ? "image" : `${uploads.length} images`}… ${overall}%` });
+      });
+      replaceUploadToken(upload.token, `![${uploaded.altText}](${uploaded.downloadUrl})`);
+    }));
+
+    const failed = results.filter((result) => result.status === "rejected").length;
+    uploads.forEach((upload, index) => {
+      if (results[index].status === "rejected") replaceUploadToken(upload.token, "");
+    });
+    if (failed) {
+      const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      const reason = firstFailure?.reason instanceof Error ? firstFailure.reason.message : "The upload failed.";
+      showImageNotice(`${failed} image${failed === 1 ? "" : "s"} could not be added. ${reason}`, true);
+    } else {
+      showImageNotice(`${uploads.length} image${uploads.length === 1 ? "" : "s"} added.`);
+    }
+  }, [content, noteId, userId, replaceEditorRange, replaceUploadToken, showImageNotice, setImageUploadNotice]);
+
+  const handleEditorPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+    if (!files.length) return;
+    event.preventDefault();
+    void insertImageFiles(files, event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
+  };
+
+  const handleImageInput = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files?.length) void insertImageFiles(Array.from(event.target.files));
+    event.target.value = "";
+  };
+
+  const filteredCommands = useMemo(() => {
+    const query = slashRange?.query.toLocaleLowerCase() ?? "";
+    return SLASH_COMMANDS
+      .filter((command) => `${command.id} ${command.label} ${command.keywords}`.toLocaleLowerCase().includes(query))
+      .sort((a, b) => Number(b.id === query) - Number(a.id === query)
+        || Number(b.id.startsWith(query)) - Number(a.id.startsWith(query)));
+  }, [slashRange]);
+
+  const linkResults = useMemo(() => notes
+    .filter((note) => note.id !== noteId && matchesNote(note, linkRange?.query ?? ""))
+    .slice(0, 8), [noteId, linkRange?.query, notes]);
+
+  const executeSlashCommand = (command: SlashCommand | undefined) => {
+    if (!command || !slashRange) return;
+    if (command.kind === "table") {
+      setTableRange({ start: slashRange.start, end: slashRange.end, noteId });
+      setSlashRange(null);
+      setLinkRange(null);
+      return;
+    }
+    if (command.kind === "image") {
+      replaceEditorRange(slashRange.start, slashRange.end, "", 0);
+      window.setTimeout(() => imageInputRef.current?.click(), 0);
+      return;
+    }
+    const lineStart = content.lastIndexOf("\n", slashRange.start - 1) + 1;
+    const prefix = content.slice(lineStart, slashRange.start);
+    const insideMath = hasOddUnescapedMarker(prefix, "$")
+      && !hasOddUnescapedMarker(prefix, "`")
+      && !isInsideFencedCode(content, slashRange.start);
+    // Nested expressions share the surrounding formula's dollar delimiters.
+    const value = insideMath && command.value.startsWith("$") && command.value.endsWith("$")
+      ? command.value.slice(1, -1)
+      : command.value;
+    const placeholderStart = command.placeholder ? value.indexOf(command.placeholder) : value.length;
+    const selectionStart = placeholderStart >= 0 ? placeholderStart : value.length;
+    replaceEditorRange(slashRange.start, slashRange.end, value, selectionStart, selectionStart + (command.placeholder?.length ?? 0));
+  };
+
+  const selectInternalLink = (note: MarkdownNote) => {
+    if (!linkRange) return;
+    const value = `[[${note.title}]]`;
+    replaceEditorRange(linkRange.start, linkRange.end, value, value.length);
+  };
+
+  const refreshFloatingMenu = (textarea: HTMLTextAreaElement) => {
+    requestAnimationFrame(() => setMenuAnchor(caretAnchor(textarea)));
+  };
+
+  const handleEditorChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const value = event.target.value;
+    const cursor = event.target.selectionStart;
+    updateContent(value, "source");
+    const lineStart = value.lastIndexOf("\n", cursor - 1) + 1;
+    const beforeCursor = value.slice(lineStart, cursor);
+    const insideMath = hasOddUnescapedMarker(beforeCursor, "$")
+      && !hasOddUnescapedMarker(beforeCursor, "`")
+      && !isInsideFencedCode(value, cursor);
+    const slashMatch = beforeCursor.match(insideMath
+      ? /()\/([a-zA-Z0-9]*)$/
+      : /(^|\s)\/([a-zA-Z0-9]*)$/);
+    const linkMatch = beforeCursor.match(/\[\[([^\]]*)$/);
+    if (slashMatch) {
+      const commandStart = lineStart + (slashMatch.index ?? 0) + slashMatch[1].length;
+      setSlashRange({ start: commandStart, end: cursor, query: slashMatch[2] });
+      setLinkRange(null);
+      setMenuIndex(0);
+      refreshFloatingMenu(event.target);
+    } else if (linkMatch) {
+      setLinkRange({ start: lineStart + (linkMatch.index ?? 0), end: cursor, query: linkMatch[1] });
+      setSlashRange(null);
+      setMenuIndex(0);
+      refreshFloatingMenu(event.target);
+    } else {
+      setSlashRange(null);
+      setLinkRange(null);
+    }
+  };
+
+  const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    const key = event.key.toLocaleLowerCase();
+    if ((event.ctrlKey || event.metaKey) && ["b", "i", "u"].includes(key)) {
+      event.preventDefault();
+      if (key === "b") wrapSelection("**", "**", "bold text");
+      if (key === "i") wrapSelection("*", "*", "italic text");
+      if (key === "u") wrapSelection("<u>", "</u>", "underlined text");
+      return;
+    }
+    if ((slashRange || linkRange) && ["arrowdown", "arrowup"].includes(key)) {
+      event.preventDefault();
+      const length = slashRange ? filteredCommands.length : linkResults.length;
+      setMenuIndex((current) => key === "arrowdown" ? (current + 1) % Math.max(1, length) : (current - 1 + Math.max(1, length)) % Math.max(1, length));
+      return;
+    }
+    if (event.key === "Escape" && (slashRange || linkRange)) {
+      event.preventDefault();
+      setSlashRange(null);
+      setLinkRange(null);
+      return;
+    }
+    if (event.key === "Enter" && slashRange) {
+      event.preventDefault();
+      executeSlashCommand(filteredCommands[menuIndex] ?? filteredCommands[0]);
+      return;
+    }
+    if (event.key === "Enter" && linkRange && linkResults.length) {
+      event.preventDefault();
+      selectInternalLink(linkResults[menuIndex] ?? linkResults[0]);
+      return;
+    }
+    const textarea = event.currentTarget;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+    const currentLine = content.slice(lineStart, start);
+    if (event.key === "Tab") {
+      event.preventDefault();
+      if (start === end && content.slice(start).startsWith("^{exponent}$")) {
+        textarea.setSelectionRange(start + 2, start + 10);
+        return;
+      }
+      replaceEditorRange(start, end, "  ", 2);
+      return;
+    }
+    if (event.key === " " && start === end) {
+      const exponentMatch = currentLine.match(/(^|[\s(])(\d+(?:\.\d+)?)\^([+-]?\d+(?:\.\d+)?)$/);
+      if (exponentMatch) {
+        const tokenOffset = (exponentMatch.index ?? 0) + exponentMatch[1].length;
+        const tokenStart = lineStart + tokenOffset;
+        const inlinePrefix = currentLine.slice(0, tokenOffset);
+        const insideInlineCode = hasOddUnescapedMarker(inlinePrefix, "`");
+        const insideInlineMath = hasOddUnescapedMarker(inlinePrefix, "$");
+        if (!insideInlineCode && !insideInlineMath && !isInsideFencedCode(content, tokenStart)) {
+          event.preventDefault();
+          const formatted = `$${exponentMatch[2]}^{${exponentMatch[3]}}$ `;
+          replaceEditorRange(tokenStart, start, formatted, formatted.length);
+          return;
+        }
+      }
+    }
+    if (event.key === " " && /^(\[\]|\[ \])$/.test(currentLine)) {
+      event.preventDefault();
+      replaceEditorRange(lineStart, end, "- [ ] ", 6);
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    if (/^\s*```\s*$/.test(currentLine)) {
+      event.preventDefault();
+      replaceEditorRange(start, end, "\n\n```", 1);
+      return;
+    }
+    const continuation = currentLine.match(/^(\s*)(- \[ \] |[-*] |(\d+)\. |> )(.*)$/);
+    if (!continuation) return;
+    event.preventDefault();
+    const marker = continuation[2];
+    const trailingText = continuation[4];
+    if (!trailingText.trim()) {
+      replaceEditorRange(lineStart, end, "", 0);
+      return;
+    }
+    const nextMarker = continuation[3] ? `${Number(continuation[3]) + 1}. ` : marker;
+    replaceEditorRange(start, end, `\n${continuation[1]}${nextMarker}`, nextMarker.length + continuation[1].length + 1);
+  };
+
+  return <div ref={rootRef} className="ink-main-typed">
+    {editorMode === "write" ? <div className="notes-editor-area">
+      <div className="notes-format-strip" aria-label="Text formatting">
+        <DrawingInsertButton onInsert={source => {
+          const cursor = Math.min(cursorRef.current, content.length);
+          replaceEditorRange(cursor, cursor, source, source.length);
+          setFormattedPreviewOpen(true);
+        }} />
+        <button type="button" onClick={() => wrapSelection("**", "**", "bold text")} title="Bold (Ctrl+B)">{icon("format_bold", 18)}</button>
+        <button type="button" onClick={() => wrapSelection("*", "*", "italic text")} title="Italic (Ctrl+I)">{icon("format_italic", 18)}</button>
+        <button type="button" onClick={() => wrapSelection("<u>", "</u>", "underlined text")} title="Underline (Ctrl+U)">{icon("format_underlined", 18)}</button>
+        <button type="button" onClick={() => wrapSelection("~~", "~~", "struck text")} title="Strikethrough">{icon("strikethrough_s", 18)}</button>
+        <span />
+        <button type="button" onClick={() => wrapSelection("`", "`", "inline code")} title="Inline code">{icon("data_object", 18)}</button>
+        <button type="button" onClick={() => wrapSelection("[", "](https://)", "link text")} title="Link">{icon("link", 18)}</button>
+      </div>
+      <div className={`notes-compose-grid${formattedPreviewOpen ? "" : " is-preview-closed"}`}>
+        <div className="notes-source-pane">
+          <textarea
+            ref={editorRef}
+            className="notes-markdown-editor"
+            value={content}
+            onChange={handleEditorChange}
+            onKeyDown={handleEditorKeyDown}
+            onPaste={handleEditorPaste}
+            onBlur={(event) => { cursorRef.current = event.currentTarget.selectionStart; onCursor(cursorRef.current); }}
+            onClick={(event) => refreshFloatingMenu(event.currentTarget)}
+            placeholder={'Start writing…\n\nType "/" for commands or "[[" to link a note.'}
+            spellCheck
+            aria-label="Markdown note content"
+          />
+        </div>
+        {formattedPreviewOpen && <aside className="notes-live-preview has-fast-scroll" id={previewId} ref={livePreviewScrollRef} aria-label="Live formatted preview">
+          <div className="notes-live-preview-heading"><small>Formatted preview</small></div>
+          {content.trim()
+            ? <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} />
+            : <p className="notes-live-preview-empty">Your formulas, fractions, chemistry, and formatting will appear here as you type.</p>}
+        </aside>}
+      </div>
+      <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={handleImageInput} />
+    </div> : <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} />}
+    {editorShell && createPortal(<>
+      {standalone && (editorMode === "preview" || formattedPreviewOpen) && <NotesFastScroll
+        headings={headings}
+        scrollContainerRef={editorMode === "preview" ? documentScrollRef : livePreviewScrollRef}
+        scrollContainerId={editorMode === "preview" ? "notes-document-scroll" : previewId}
+        linkedScrollContainerRef={editorMode === "write" ? documentScrollRef : undefined}
+        linkedScrollContainerId={editorMode === "write" ? "notes-document-scroll" : undefined}
+      />}
+      {tableRange && tableRange.noteId === noteId && <TableSizePicker onClose={() => { setTableRange(null); requestAnimationFrame(() => editorRef.current?.focus()); }} onInsert={(rows, columns) => {
+        const insertion = tableInsertion(content, tableRange.start, tableRange.end, createTable(rows, columns));
+        updateContent(insertion.content);
+        setFormattedPreviewOpen(true);
+        setTableRange(null);
+        requestAnimationFrame(() => {
+          const tableIndex = insertion.content.slice(0, insertion.tableStart).split("\n").length - 1;
+          const table = livePreviewScrollRef.current?.querySelector<HTMLElement>(`[data-table-line="${tableIndex}"]`);
+          table?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          table?.querySelector<HTMLButtonElement>("th button")?.focus();
+        });
+      }} />}
+      {slashRange && <div className="notes-command-menu" style={{ left: menuAnchor.left, top: menuAnchor.top }}>
+        <div className="notes-command-heading"><span>BLOCKS & FORMATTING</span><kbd>↑↓ Enter</kbd></div>
+        <div className="notes-command-list">
+          {filteredCommands.map((command, index) => <button
+            type="button"
+            key={command.id}
+            className={index === menuIndex ? "is-active" : ""}
+            onPointerDown={(event) => { event.preventDefault(); executeSlashCommand(command); }}
+            onMouseEnter={() => setMenuIndex(index)}
+          ><span className="notes-command-icon">{icon(command.icon, 20)}</span><span><strong>{command.label}</strong><small>{command.detail}</small></span></button>)}
+          {!filteredCommands.length && <p className="notes-command-empty">No commands match “{slashRange.query}”</p>}
+        </div>
+      </div>}
+
+      {linkRange && <div className="notes-command-menu notes-link-menu" style={{ left: menuAnchor.left, top: menuAnchor.top }}>
+        <div className="notes-command-heading"><span>LINK A NOTE</span><kbd>↑↓ Enter</kbd></div>
+        <div className="notes-command-list">
+          {linkResults.map((note, index) => <button
+            type="button"
+            key={note.id}
+            className={index === menuIndex ? "is-active" : ""}
+            onPointerDown={(event) => { event.preventDefault(); selectInternalLink(note); }}
+            onMouseEnter={() => setMenuIndex(index)}
+          ><span className="notes-command-icon">{icon(iconForNote(note), 19)}</span><span><strong>{note.title}</strong><small>{contextSnippet(note.content, linkRange.query)}</small></span></button>)}
+          {!linkResults.length && <p className="notes-command-empty">No other notes found</p>}
+        </div>
+      </div>}
+    </>, editorShell)}
   </div>;
 }
