@@ -4,6 +4,7 @@ import {
   ChangeEvent,
   ClipboardEvent as ReactClipboardEvent,
   CSSProperties,
+  DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
   useCallback,
@@ -43,6 +44,7 @@ import { clearNoteDraft, readNoteDrafts, storeNoteDraft } from "@/lib/notes-loca
 import type { WorkspaceSearchEntry } from "@/lib/note-workspace-search";
 import { TableSizePicker } from "@/components/notes-table";
 import { createTable, tableInsertion } from "@/lib/notes-tables";
+import { clipboardTableInsertion, readClipboardTable } from "@/lib/notes-table-clipboard";
 import { NotesHistory, listenForNoteHistory } from "@/lib/notes-history";
 
 import type { NoteSurface } from "@/lib/ink-model";
@@ -110,7 +112,7 @@ const FORMATTING_GUIDE = [
     title: "Tables",
     icon: "table",
     description: "Organize notes in a grid with editable cells and a header row.",
-    steps: "Type /table and press Enter. Choose columns and rows, then insert. Click cells in the formatted view to edit; use the ··· menu to add or remove rows and columns, align a column, or delete the table.",
+    steps: "Paste a table from a spreadsheet, a webpage, or Markdown, or type /table and choose a size. Edit cells in the formatted view. Open the table’s ··· menu to copy it, adjust its rows or columns, or delete it.",
     syntax: "| Topic | Notes |\n| --- | --- |\n| Example | Add details here |",
   },
   {
@@ -1288,7 +1290,7 @@ export default function NotesPage() {
                 </div>
               </article>)}
             </div>
-            <p className="notes-guide-footnote">Pasted images are compressed and synced through your account. PNG, JPEG, WebP, and GIF are supported up to 5 MB after processing. On Android, use <code>/image</code> whenever the keyboard does not expose an image from the clipboard. Image files remain available when their Markdown is removed, and are cleaned up when the note is deleted.</p>
+            <p className="notes-guide-footnote">Paste or drop images into a typed note to compress and sync them through your account. PNG, JPEG, WebP, and GIF are supported up to 5 MB after processing. On Android, use <code>/image</code> whenever the keyboard does not expose an image from the clipboard. Image files remain available when their Markdown is removed, and are cleaned up when the note is deleted.</p>
           </section>
 
           <section className="notes-settings-section notes-shortcuts-section">
@@ -1451,13 +1453,46 @@ function TypedEditor({ noteId, userId, surfaceId, content, readContent, saveCont
   }, [content, noteId, userId, replaceEditorRange, replaceUploadToken, showImageNotice, setImageUploadNotice]);
 
   const handleEditorPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(event.clipboardData.items)
+    const { clipboardData, currentTarget } = event;
+    const { selectionStart, selectionEnd } = currentTarget;
+    const markdown = readClipboardTable(clipboardData.getData("text/plain"), clipboardData.getData("text/html"));
+    if (markdown && !isInsideFencedCode(content, selectionStart)) {
+      event.preventDefault();
+      const insertion = clipboardTableInsertion(content, selectionStart, selectionEnd, markdown);
+      replaceEditorRange(selectionStart, selectionEnd, insertion.replacement, insertion.cursor);
+      setFormattedPreviewOpen(true);
+      return;
+    }
+
+    const files = Array.from(clipboardData.items)
       .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
       .map((item) => item.getAsFile())
       .filter((file): file is File => Boolean(file));
     if (!files.length) return;
     event.preventDefault();
-    void insertImageFiles(files, event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
+    void insertImageFiles(files, selectionStart, selectionEnd);
+  };
+
+  const handleEditorDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    const { dataTransfer } = event;
+    if (!dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    const items = Array.from(dataTransfer.items);
+    const acceptsImage = !items.length || items.some((item) => item.kind === "file" && (!item.type || item.type.startsWith("image/")));
+    dataTransfer.dropEffect = acceptsImage ? "copy" : "none";
+  };
+
+  const handleEditorDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    const editor = editorRef.current;
+    if (editor && event.target === editor) {
+      // A file drop near selected text should insert an image without deleting the selection.
+      void insertImageFiles(files, editor.selectionEnd, editor.selectionEnd);
+    } else {
+      void insertImageFiles(files, content.length, content.length);
+    }
   };
 
   const handleImageInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1629,7 +1664,7 @@ function TypedEditor({ noteId, userId, surfaceId, content, readContent, saveCont
     replaceEditorRange(start, end, `\n${continuation[1]}${nextMarker}`, nextMarker.length + continuation[1].length + 1);
   };
 
-  return <div ref={rootRef} className="ink-main-typed">
+  return <div ref={rootRef} className="ink-main-typed" onDragOver={handleEditorDragOver} onDrop={handleEditorDrop}>
     {editorMode === "write" ? <div className="notes-editor-area">
       <div className="notes-format-strip" aria-label="Text formatting">
         <DrawingInsertButton onInsert={source => {
@@ -1664,12 +1699,12 @@ function TypedEditor({ noteId, userId, surfaceId, content, readContent, saveCont
         {formattedPreviewOpen && <aside className="notes-live-preview has-fast-scroll" id={previewId} ref={livePreviewScrollRef} aria-label="Live formatted preview">
           <div className="notes-live-preview-heading"><small>Formatted preview</small></div>
           {content.trim()
-            ? <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} />
+            ? <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} onNotice={showImageNotice} />
             : <p className="notes-live-preview-empty">Your formulas, fractions, chemistry, and formatting will appear here as you type.</p>}
         </aside>}
       </div>
       <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={handleImageInput} />
-    </div> : <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} />}
+    </div> : <NotesMarkdown content={content} headingIdPrefix={headingPrefix} onContentChange={updateContent} onNotice={showImageNotice} />}
     {editorShell && createPortal(<>
       {standalone && (editorMode === "preview" || formattedPreviewOpen) && <NotesFastScroll
         headings={headings}

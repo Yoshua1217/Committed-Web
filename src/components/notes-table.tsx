@@ -2,6 +2,7 @@
 
 import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { changeTable, decodeTableCell, encodeTableCell, NoteTable, TableAction } from "@/lib/notes-tables";
+import { copyNoteTable } from "@/lib/notes-table-clipboard";
 import styles from "./notes-table.module.css";
 
 function Cell({ value, label, renderInline, onFocus, onChange }: { value: string; label: string; renderInline: (value: string) => ReactNode; onFocus: () => void; onChange?: (value: string) => void }) {
@@ -17,7 +18,7 @@ function Cell({ value, label, renderInline, onFocus, onChange }: { value: string
     : <button type="button" className={styles.cellContent} aria-label={label} onFocus={() => { setDraft({ text: decodeTableCell(value), source: value }); setEditing(true); onFocus(); }}>{renderInline(decodeTableCell(value)) || "\u00a0"}</button>;
 }
 
-export default function NotesTable({ table, sourceLine, renderInline, onChange }: { table: NoteTable; sourceLine?: number; renderInline: (value: string) => ReactNode; onChange?: (table: NoteTable | null, historyGroup?: string) => void }) {
+export default function NotesTable({ table, sourceLine, renderInline, onChange, onNotice }: { table: NoteTable; sourceLine?: number; renderInline: (value: string) => ReactNode; onChange?: (table: NoteTable | null, historyGroup?: string) => void; onNotice?: (message: string, error?: boolean) => void }) {
   const [selected, setSelected] = useState({ row: 0, column: 0 });
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const row = Math.min(selected.row, table.rows.length - 1);
@@ -36,6 +37,15 @@ export default function NotesTable({ table, sourceLine, renderInline, onChange }
     }
   };
   const action = (value: TableAction) => { onChange?.(changeTable(table, value, row, column)); closeMenu(); };
+  const copyTable = async () => {
+    try {
+      await copyNoteTable(table);
+      onNotice?.("Table copied.");
+      closeMenu();
+    } catch {
+      onNotice?.("The table could not be copied. Check your browser’s clipboard permissions.", true);
+    }
+  };
   const cells = (values: string[], rowIndex: number) => values.map((value, columnIndex) => {
     const Tag = rowIndex === 0 ? "th" : "td";
     return <Tag key={columnIndex} scope={rowIndex === 0 ? "col" : undefined} style={{ textAlign: table.alignments[columnIndex] }} className={onChange && row === rowIndex && column === columnIndex ? styles.selected : ""}>
@@ -51,6 +61,7 @@ export default function NotesTable({ table, sourceLine, renderInline, onChange }
       <summary aria-label="Table options" title="Table options">···</summary>
       <div className={styles.menu}>
         <small>Row {row + 1} · Column {column + 1}</small>
+        <button type="button" onClick={() => void copyTable()}>Copy table</button>
         <button type="button" onClick={() => action("row-before")}>Add row above</button>
         <button type="button" onClick={() => action("row-after")}>Add row below</button>
         <button type="button" onClick={() => action("column-before")}>Add column left</button>

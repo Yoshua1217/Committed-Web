@@ -7,6 +7,10 @@ const js = ts.transpileModule(fs.readFileSync(new URL("../src/lib/notes-tables.t
 const mod = { exports: {} };
 new Function("module", "exports", js)(mod, mod.exports);
 const { collectMarkdownTables, createTable, serializeTable, changeTable, encodeTableCell, decodeTableCell, tableInsertion } = mod.exports;
+const clipboardJs = ts.transpileModule(fs.readFileSync(new URL("../src/lib/notes-table-clipboard.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const clipboard = { exports: {} };
+new Function("module", "exports", "require", clipboardJs)(clipboard, clipboard.exports, () => mod.exports);
+const { clipboardTableInsertion, readClipboardTable } = clipboard.exports;
 
 test("chosen dimensions survive Markdown save/reload, including a single cell", () => {
   for (const [rows, columns] of [[1, 1], [3, 4], [50, 20]]) {
@@ -78,4 +82,31 @@ test("editing or deleting one table retains other tables and surrounding text", 
   const deleted = content.slice(0, target.start) + content.slice(target.end);
   assert.equal(collectMarkdownTables(deleted).length, 1);
   assert.ok(deleted.endsWith("\n\nAfter"));
+});
+
+test("pasting a copied Markdown table preserves alignment and cell formatting", () => {
+  const source = "| Title | Qty |\n| :---: | ---: |\n| **Name** \\| part | 4 |";
+  assert.equal(readClipboardTable(`\r\n${source.replaceAll("\n", "\r\n")}\r\n`, ""), source);
+});
+
+test("pasting spreadsheet text preserves quoted multiline cells and empty columns", () => {
+  const text = 'Title\tQty\tNotes\r\n"One | two\r\nand ""three"""\t4\t\r\n';
+  const [table] = collectMarkdownTables(readClipboardTable(text, ""));
+  assert.deepEqual(table.rows.map((row) => row.map(decodeTableCell)), [
+    ["Title", "Qty", "Notes"],
+    ['One | two\nand "three"', "4", ""],
+  ]);
+  assert.equal(readClipboardTable("An ordinary paragraph\nwith a line break.", ""), null);
+  assert.equal(readClipboardTable("first\tsecond\nA plain line", ""), null);
+});
+
+test("pasting a table replaces the selection and leaves space to continue typing", () => {
+  const content = "Before replace this after";
+  const source = serializeTable(createTable(2, 2));
+  const start = content.indexOf("replace");
+  const end = content.indexOf(" after");
+  const { replacement, cursor } = clipboardTableInsertion(content, start, end, source);
+  assert.equal(content.slice(0, start) + replacement + content.slice(end), `Before \n\n${source}\n\n after`);
+  assert.equal(replacement[cursor - 1], "\n");
+  assert.equal(replacement[cursor], "\n");
 });

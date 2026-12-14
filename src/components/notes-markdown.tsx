@@ -154,7 +154,7 @@ function parseInline(text: string, keyPrefix: string): React.ReactNode[] {
   return nodes;
 }
 
-export default function NotesMarkdown({ content, headingIdPrefix, onContentChange }: { content: string; headingIdPrefix?: string; onContentChange?: (content: string, historyGroup?: string) => void }) {
+export default function NotesMarkdown({ content, headingIdPrefix, onContentChange, onNotice }: { content: string; headingIdPrefix?: string; onContentChange?: (content: string, historyGroup?: string) => void; onNotice?: (message: string, error?: boolean) => void }) {
   const lines = content.split("\n");
   const generatedId = React.useId().replace(/:/g, "");
   const instanceId = headingIdPrefix ?? generatedId;
@@ -180,7 +180,7 @@ export default function NotesMarkdown({ content, headingIdPrefix, onContentChang
     const table = tableByLine.get(index);
     if (table) {
       tableEndLine = table.endLine;
-      elements.push(<NotesTable key={`table-${index}`} table={table} sourceLine={index} renderInline={(value) => parseInline(value, `table-${index}`)} onChange={onContentChange ? (next, group) => onContentChange(content.slice(0, table.start) + (next ? serializeTable(next) : "") + content.slice(table.end), group ? `table-${index}-${group}` : undefined) : undefined} />);
+      elements.push(<NotesTable key={`table-${index}`} table={table} sourceLine={index} renderInline={(value) => parseInline(value, `table-${index}`)} onChange={onContentChange ? (next, group) => onContentChange(content.slice(0, table.start) + (next ? serializeTable(next) : "") + content.slice(table.end), group ? `table-${index}-${group}` : undefined) : undefined} onNotice={onNotice} />);
       return;
     }
     if (line.trim().startsWith("```")) {
