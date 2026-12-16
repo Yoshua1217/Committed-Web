@@ -28,6 +28,7 @@ import {
   MarkdownNote,
   NoteFolder,
   deleteMarkdownNote,
+  deleteNoteFolders,
   generateNotesId,
   saveMarkdownNote,
   saveNoteFolder,
@@ -35,6 +36,13 @@ import {
   subscribeToMarkdownNotes,
   subscribeToNoteFolders,
 } from "@/lib/notes-service";
+import {
+  collectDescendantFolderIds,
+  collectFolderNotes,
+  formatFolderDeleteSummary,
+  partitionNotebooks,
+  pickFallbackNote,
+} from "@/lib/notes-folders";
 import { deleteNoteImages, uploadNoteImage } from "@/lib/note-image-service";
 import { DrawingInsertButton } from "@/components/drawing-block-context";
 import NotesMarkdown, { collectMarkdownHeadings } from "@/components/notes-markdown";
@@ -47,8 +55,14 @@ import { createTable, tableInsertion } from "@/lib/notes-tables";
 import { clipboardTableInsertion, readClipboardTable } from "@/lib/notes-table-clipboard";
 import { NotesHistory, listenForNoteHistory } from "@/lib/notes-history";
 
-import type { NoteSurface } from "@/lib/ink-model";
+import type { InkPage, NoteSurface } from "@/lib/ink-model";
 import { markdownPages } from "@/lib/notes-markdown-export";
+import {
+  isPdfExportableSurface,
+  pdfExportFilename,
+  selectPagesForPdfExport,
+  type PdfExportMode,
+} from "@/lib/note-pdf-export";
 import { loadNoteKinds, noteKind, noteKindIcon, type NoteKind } from "@/lib/note-kind";
 
 type EditorMode = "write" | "preview";
@@ -352,6 +366,17 @@ export default function NotesPage() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [newNoteMenu, setNewNoteMenu] = useState<{ folderId?: string | null } | null>(null);
   const [exportSurfaces, setExportSurfaces] = useState<{ noteId: string; surfaces: NoteSurface[] } | null>(null);
+  const [activeSurfaceState, setActiveSurfaceState] = useState<{ noteId: string; surface: NoteSurface | null } | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfExportDialog, setPdfExportDialog] = useState<{
+    noteId: string;
+    noteTitle: string;
+    surface: NoteSurface;
+    pages: InkPage[];
+    currentPageId: string | null;
+  } | null>(null);
+  const [pdfExportMode, setPdfExportMode] = useState<PdfExportMode>("current");
+  const [pdfExportRange, setPdfExportRange] = useState("");
   const [noteKinds, setNoteKinds] = useState<Record<string, NoteKind>>({});
   const kindCache = useRef(new Map<string, NoteKind>());
   const kindUserId = user?.uid;
@@ -374,6 +399,17 @@ export default function NotesPage() {
     const key = `${note.userId}:${note.id}`, kind = noteKind(note, value.surfaces);
     kindCache.current.set(key, kind);
     setNoteKinds(current => current[key] === kind ? current : { ...current, [key]: kind });
+  }, []);
+  const captureActiveSurface = useCallback((value: { noteId: string; surface: NoteSurface | null }) => {
+    setActiveSurfaceState((current) =>
+      current?.noteId === value.noteId
+      && current?.surface?.id === value.surface?.id
+      && current?.surface?.name === value.surface?.name
+      && current?.surface?.pdfPath === value.surface?.pdfPath
+      && current?.surface?.kind === value.surface?.kind
+        ? current
+        : value,
+    );
   }, []);
   const iconForNote = (note: MarkdownNote) => noteKindIcon(note.initialSurface === "pdf" ? "pdf" : noteKinds[`${note.userId}:${note.id}`] ?? noteKind(note));
   const [typedSurfaceId, setTypedSurfaceId] = useState<string | null>("main");
@@ -401,6 +437,10 @@ export default function NotesPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [notePendingDelete, setNotePendingDelete] = useState<MarkdownNote | null>(null);
+  const [folderPendingDelete, setFolderPendingDelete] = useState<NoteFolder | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [folderMenu, setFolderMenu] = useState<{ folderId: string; left: number; top: number; openUp: boolean } | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("write");
   const [defaultEditorMode, setDefaultEditorMode] = useState<EditorMode>("write");
   const [formattedPreviewOpen, setFormattedPreviewOpen] = useState(true);
@@ -414,6 +454,7 @@ export default function NotesPage() {
   const [copiedGuideId, setCopiedGuideId] = useState<string | null>(null);
   const documentScrollRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const pageMenuRef = useRef<HTMLDivElement>(null);
   const initializedForUserRef = useRef<string | null>(null);
   const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const inFlightSaveCountsRef = useRef<Map<string, number>>(new Map());
@@ -426,10 +467,13 @@ export default function NotesPage() {
   const editorModePreferenceLoadedRef = useRef(false);
   const restoredLastNoteForUserRef = useRef<string | null>(null);
 
-  const showImageNotice = useCallback((message: string, error = false) => {
+  const showImageNotice = useCallback((message: string, error = false, persistent = false) => {
     if (uploadNoticeTimerRef.current) clearTimeout(uploadNoticeTimerRef.current);
+    uploadNoticeTimerRef.current = null;
     setImageUploadNotice({ message, error });
-    uploadNoticeTimerRef.current = setTimeout(() => setImageUploadNotice(null), error ? 5_000 : 2_500);
+    if (!persistent) {
+      uploadNoticeTimerRef.current = setTimeout(() => setImageUploadNotice(null), error ? 5_000 : 2_500);
+    }
   }, []);
 
   useEffect(() => {
@@ -576,8 +620,9 @@ export default function NotesPage() {
   };
 
   useEffect(() => {
-    if (!user || !foldersLoaded || !notesLoaded || folders.length > 0 || initializedForUserRef.current === user.uid) return;
+    if (!user || !foldersLoaded || !notesLoaded || initializedForUserRef.current === user.uid) return;
     initializedForUserRef.current = user.uid;
+    if (folders.length > 0) return;
     queueMicrotask(() => {
       const now = actionTimestamp();
       const notebookId = generateNotesId();
@@ -590,6 +635,7 @@ export default function NotesPage() {
         parentId: null,
         notebookId,
         calendarId: null,
+        archived: false,
         sortOrder: now,
         createdAt: now,
         updatedAt: now,
@@ -620,32 +666,74 @@ export default function NotesPage() {
         event.preventDefault();
         setSearchOpen(true);
         setPageMenuOpen(false);
+        setFolderMenu(null);
       }
       if (event.key === "Escape") {
         setSearchOpen(false);
         setSettingsOpen(false);
         setPageMenuOpen(false);
+        setFolderMenu(null);
         setNotePendingDelete(null);
+        setFolderPendingDelete(null);
+        setPdfExportDialog(null);
       }
     };
     window.addEventListener("keydown", openSearch);
     return () => window.removeEventListener("keydown", openSearch);
   }, []);
 
+  useEffect(() => {
+    if (!pageMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (pageMenuRef.current?.contains(event.target as Node)) return;
+      setPageMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => window.removeEventListener("pointerdown", handlePointerDown);
+  }, [pageMenuOpen]);
+
+  useEffect(() => {
+    if (!folderMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".notes-folder-menu") || target?.closest("[data-folder-menu-trigger]")) return;
+      setFolderMenu(null);
+    };
+    const closeMenu = () => setFolderMenu(null);
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [folderMenu]);
+
   const folderMap = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
-  const notebooks = folders.filter((folder) => folder.kind === "notebook");
-  const activeNote = notes.find((note) => note.id === selectedNoteId) ?? notes[0] ?? null;
+  const { activeNotebooks, archivedNotebooks } = useMemo(() => partitionNotebooks(folders), [folders]);
+  const archivedNotebookIds = useMemo(() => new Set(archivedNotebooks.map((notebook) => notebook.id)), [archivedNotebooks]);
+  const notebooks = useMemo(() => [...activeNotebooks, ...archivedNotebooks], [activeNotebooks, archivedNotebooks]);
+  const activeNote = selectedNoteId
+    ? notes.find((note) => note.id === selectedNoteId) ?? null
+    : notes.find((note) => !archivedNotebookIds.has(note.notebookId)) ?? null;
   const typedContent = typedSurfaceId === "main" ? activeNote?.content : exportSurfaces?.noteId === activeNote?.id
     ? exportSurfaces?.surfaces.find(surface => surface.id === typedSurfaceId)?.content : "";
-  const effectiveFolderId = selectedFolderId ?? activeNote?.folderId ?? notebooks[0]?.id ?? null;
+  const effectiveFolderId = selectedFolderId ?? activeNote?.folderId ?? activeNotebooks[0]?.id ?? null;
   const activeFolder = effectiveFolderId ? folderMap.get(effectiveFolderId) ?? null : null;
+  const activeFolderIsArchived = activeFolder ? archivedNotebookIds.has(activeFolder.notebookId) : false;
   const calendarMap = useMemo(() => new Map(calendars.map((calendar) => [calendar.id, calendar])), [calendars]);
 
   useEffect(() => {
     if (!user || !foldersLoaded || !notesLoaded || !notes.length || restoredLastNoteForUserRef.current === user.uid) return;
     const params = new URLSearchParams(window.location.search);
-    const savedNoteId = params.get("note") ?? window.localStorage.getItem(`${NOTES_LAST_OPENED_KEY_PREFIX}${user.uid}`);
-    const noteToRestore = notes.find((note) => note.id === savedNoteId) ?? notes[0];
+    const paramNoteId = params.get("note");
+    const storedNoteId = window.localStorage.getItem(`${NOTES_LAST_OPENED_KEY_PREFIX}${user.uid}`);
+    const paramNote = paramNoteId ? notes.find((note) => note.id === paramNoteId) : undefined;
+    const storedNote = storedNoteId ? notes.find((note) => note.id === storedNoteId) : undefined;
+    const noteToRestore = paramNote
+      ?? (storedNote && !archivedNotebookIds.has(storedNote.notebookId) ? storedNote : undefined)
+      ?? notes.find((note) => !archivedNotebookIds.has(note.notebookId))
+      ?? storedNote
+      ?? notes[0];
     const frame = window.requestAnimationFrame(() => {
       restoredLastNoteForUserRef.current = user.uid;
       setSelectedNoteId(noteToRestore.id);
@@ -665,7 +753,7 @@ export default function NotesPage() {
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [folderMap, foldersLoaded, notes, notesLoaded, user]);
+  }, [archivedNotebookIds, folderMap, foldersLoaded, notes, notesLoaded, user]);
 
   useEffect(() => {
     if (!user || !selectedNoteId) return;
@@ -732,7 +820,7 @@ export default function NotesPage() {
     if (!user) return;
     const now = actionTimestamp();
     const id = generateNotesId();
-    const notebook: NoteFolder = { id, userId: user.uid, name: "Untitled notebook", kind: "notebook", parentId: null, notebookId: id, calendarId: null, sortOrder: now, createdAt: now, updatedAt: now };
+    const notebook: NoteFolder = { id, userId: user.uid, name: "Untitled notebook", kind: "notebook", parentId: null, notebookId: id, calendarId: null, archived: false, sortOrder: now, createdAt: now, updatedAt: now };
     setFolders((current) => [...current, notebook]);
     setSelectedFolderId(id);
     setExpandedIds((current) => new Set(current).add(id));
@@ -741,11 +829,11 @@ export default function NotesPage() {
   };
 
   const createSubfolder = () => {
-    if (!user || !activeFolder) return;
+    if (!user || !activeFolder || activeFolderIsArchived) return;
     const now = actionTimestamp();
     const id = generateNotesId();
     const notebookId = activeFolder.kind === "notebook" ? activeFolder.id : activeFolder.notebookId;
-    const folder: NoteFolder = { id, userId: user.uid, name: "Untitled folder", kind: "folder", parentId: activeFolder.id, notebookId, calendarId: null, sortOrder: now, createdAt: now, updatedAt: now };
+    const folder: NoteFolder = { id, userId: user.uid, name: "Untitled folder", kind: "folder", parentId: activeFolder.id, notebookId, calendarId: null, archived: false, sortOrder: now, createdAt: now, updatedAt: now };
     setFolders((current) => [...current, folder]);
     setExpandedIds((current) => new Set(current).add(activeFolder.id));
     setSelectedFolderId(id);
@@ -761,13 +849,19 @@ export default function NotesPage() {
     const folderId = newNoteMenu?.folderId;
     setNewNoteMenu(null);
     if (!user) return;
-    const destinationId = folderId ?? effectiveFolderId;
-    const destination = destinationId ? folderMap.get(destinationId) : notebooks[0];
-    if (!destination) {
-      createNotebook();
-      return;
-    }
     const now = actionTimestamp();
+    const requestedFolder = folderId ? folderMap.get(folderId) : null;
+    const fallbackFolder = effectiveFolderId ? folderMap.get(effectiveFolderId) : null;
+    let destination = requestedFolder
+      ?? (fallbackFolder && !archivedNotebookIds.has(fallbackFolder.notebookId) ? fallbackFolder : null)
+      ?? activeNotebooks[0]
+      ?? null;
+    if (!destination) {
+      const id = generateNotesId();
+      destination = { id, userId: user.uid, name: "Personal", kind: "notebook", parentId: null, notebookId: id, calendarId: null, archived: false, sortOrder: now, createdAt: now, updatedAt: now };
+      setFolders((current) => [...current, destination!]);
+      void saveNoteFolder(destination).catch(() => setSaveState("error"));
+    }
     const note: MarkdownNote = {
       id: generateNotesId(),
       userId: user.uid,
@@ -813,7 +907,7 @@ export default function NotesPage() {
 
   const reorderNotebook = (draggedId: string, targetId: string, edge: "before" | "after") => {
     if (draggedId === targetId) return;
-    const reordered = [...notebooks];
+    const reordered = [...activeNotebooks];
     const draggedIndex = reordered.findIndex((notebook) => notebook.id === draggedId);
     if (draggedIndex < 0) return;
     const [dragged] = reordered.splice(draggedIndex, 1);
@@ -836,6 +930,122 @@ export default function NotesPage() {
       .catch(() => setSaveState("error"));
   };
 
+  const openFolderMenu = (folderId: string, trigger: HTMLButtonElement) => {
+    if (folderMenu?.folderId === folderId) {
+      setFolderMenu(null);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 188;
+    const menuHeight = 148;
+    const openUp = rect.bottom + menuHeight + 12 > window.innerHeight;
+    const left = Math.min(window.innerWidth - menuWidth - 10, Math.max(10, rect.right - menuWidth));
+    const top = openUp ? Math.max(10, rect.top - 6) : Math.min(window.innerHeight - 10, rect.bottom + 6);
+    setFolderMenu({ folderId, left, top, openUp });
+  };
+
+  const setNotebookArchived = (notebook: NoteFolder, archived: boolean) => {
+    const next: NoteFolder = { ...notebook, archived, updatedAt: actionTimestamp() };
+    const nextArchivedIds = new Set(archivedNotebookIds);
+    if (archived) nextArchivedIds.add(notebook.id);
+    else nextArchivedIds.delete(notebook.id);
+
+    setFolderMenu(null);
+    setFolders((current) => current.map((folder) => folder.id === notebook.id ? next : folder));
+
+    if (archived) {
+      const descendantIds = collectDescendantFolderIds(notebook.id, folders);
+      setExpandedIds((current) => {
+        const updated = new Set(current);
+        descendantIds.forEach((id) => updated.delete(id));
+        return updated;
+      });
+      if (selectedFolderId && descendantIds.has(selectedFolderId)) {
+        const nextActive = activeNotebooks.find((item) => item.id !== notebook.id);
+        setSelectedFolderId(nextActive?.id ?? null);
+      }
+      if (activeNote && (activeNote.notebookId === notebook.id || descendantIds.has(activeNote.folderId))) {
+        const excluded = new Set(collectFolderNotes(notebook.id, folders, notes).map((note) => note.id));
+        const fallback = pickFallbackNote(notes, excluded, nextArchivedIds);
+        setSelectedNoteId(fallback?.id ?? null);
+      }
+      showImageNotice(`Archived “${notebook.name}”.`);
+    } else {
+      setSelectedFolderId(notebook.id);
+      setExpandedIds((current) => new Set(current).add(notebook.id));
+      showImageNotice(`Restored “${notebook.name}”.`);
+    }
+
+    setSaveState("saving");
+    void saveNoteFolder(next)
+      .then(() => setSaveState("saved"))
+      .catch(() => setSaveState("error"));
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!folderPendingDelete || deletingFolder) return;
+    const targetFolder = folderPendingDelete;
+    const folderIdsToDelete = collectDescendantFolderIds(targetFolder.id, folders);
+    const notesToDelete = collectFolderNotes(targetFolder.id, folders, notes);
+    const deletedNoteIds = new Set(notesToDelete.map((note) => note.id));
+
+    setDeletingFolder(true);
+    setFolderPendingDelete(null);
+    setFolderMenu(null);
+    setPageMenuOpen(false);
+    if (user) initializedForUserRef.current = user.uid;
+
+    notesToDelete.forEach((note) => {
+      clearNoteDraft(note.userId, note.id);
+      const pendingSave = saveTimersRef.current.get(note.id);
+      if (pendingSave) clearTimeout(pendingSave);
+      saveTimersRef.current.delete(note.id);
+      locallyDirtyNoteIdsRef.current.delete(note.id);
+    });
+
+    const remainingFolders = folders.filter((folder) => !folderIdsToDelete.has(folder.id));
+    const remainingArchivedIds = new Set(
+      remainingFolders
+        .filter((folder) => folder.kind === "notebook" && folder.archived)
+        .map((folder) => folder.id),
+    );
+    const deletedActiveNote = Boolean(activeNote && deletedNoteIds.has(activeNote.id));
+    const nextNote = deletedActiveNote
+      ? pickFallbackNote(notes, deletedNoteIds, remainingArchivedIds)
+      : activeNote;
+
+    notesRef.current = notesRef.current.filter((note) => !deletedNoteIds.has(note.id));
+    setNotes((current) => current.filter((note) => !deletedNoteIds.has(note.id)));
+    setFolders(remainingFolders);
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      folderIdsToDelete.forEach((id) => next.delete(id));
+      return next;
+    });
+    if (deletedActiveNote) {
+      setSelectedNoteId(nextNote?.id ?? null);
+    }
+    if (selectedFolderId && folderIdsToDelete.has(selectedFolderId)) {
+      const nextActiveNotebook = remainingFolders.find((folder) => folder.kind === "notebook" && !folder.archived);
+      setSelectedFolderId(nextNote?.folderId ?? nextActiveNotebook?.id ?? null);
+    }
+
+    setSaveState("saving");
+    try {
+      for (const note of notesToDelete) {
+        await deleteMarkdownNote(note.id);
+        void deleteNoteImages(note.userId, note.id).catch(() => {});
+      }
+      await deleteNoteFolders([...folderIdsToDelete]);
+      setSaveState("saved");
+    } catch {
+      setSaveState("error");
+      showImageNotice(`Could not finish deleting “${targetFolder.name}”.`, true);
+    } finally {
+      setDeletingFolder(false);
+    }
+  };
+
   const downloadActiveNote = () => {
     if (!activeNote || exportSurfaces?.noteId !== activeNote.id) return;
     for (const page of markdownPages(activeNote, exportSurfaces.surfaces)) {
@@ -851,12 +1061,113 @@ export default function NotesPage() {
     setPageMenuOpen(false);
   };
 
+  const activeNoteSurface = activeNote && activeSurfaceState?.noteId === activeNote.id ? activeSurfaceState.surface : null;
+  const pdfExportSurface = isPdfExportableSurface(activeNoteSurface)
+    ? activeNoteSurface
+    : activeNote && exportSurfaces?.noteId === activeNote.id && !typedSurfaceActive
+      ? exportSurfaces.surfaces.find((surface) => !surface.hidden && isPdfExportableSurface(surface)) ?? null
+      : null;
+  const showPdfExportInMenu = Boolean(pdfExportSurface) || activeNote?.initialSurface === "pdf";
+
+  const loadVisibleSurfacePages = async (noteId: string, surface: NoteSurface): Promise<InkPage[]> => {
+    const { pagePath, readInk } = await import("@/lib/ink-service");
+    const pages = await readInk<InkPage>(pagePath(noteId, surface.id));
+    return pages.filter((page) => !page.deleted).sort((a, b) => a.order - b.order);
+  };
+
+  const runPdfExport = async (noteId: string, noteTitle: string, surface: NoteSurface, pages: InkPage[]) => {
+    if (!pages.length) {
+      showImageNotice("There are no pages to export.", true);
+      return;
+    }
+    setExportingPdf(true);
+    showImageNotice("Preparing PDF…", false, true);
+    try {
+      const { exportSurfacePdf } = await import("@/lib/note-pdf");
+      await exportSurfacePdf(
+        noteId,
+        surface,
+        pages,
+        (message) => showImageNotice(message, false, true),
+        pdfExportFilename(noteTitle, surface),
+      );
+      showImageNotice("PDF downloaded.");
+    } catch (error) {
+      showImageNotice(error instanceof Error ? error.message : "Could not export PDF.", true);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const downloadActivePdf = async () => {
+    if (!activeNote || !pdfExportSurface || exportingPdf) return;
+    setPageMenuOpen(false);
+    setExportingPdf(true);
+    showImageNotice("Preparing PDF…", false, true);
+    try {
+      const pages = await loadVisibleSurfacePages(activeNote.id, pdfExportSurface);
+      await runPdfExport(activeNote.id, activeNote.title, pdfExportSurface, pages);
+    } catch (error) {
+      showImageNotice(error instanceof Error ? error.message : "Could not export PDF.", true);
+      setExportingPdf(false);
+    }
+  };
+
+  const openPdfExportPicker = async () => {
+    if (!activeNote || !pdfExportSurface || exportingPdf) return;
+    setPageMenuOpen(false);
+    try {
+      const pages = await loadVisibleSurfacePages(activeNote.id, pdfExportSurface);
+      if (!pages.length) {
+        showImageNotice("There are no pages to export.", true);
+        return;
+      }
+      const savedPageId = window.localStorage.getItem(`ink-page:${activeNote.userId}:${activeNote.id}:${pdfExportSurface.id}`);
+      const currentPageId = pages.find((page) => page.id === savedPageId)?.id ?? pages[0]?.id ?? null;
+      setPdfExportMode(pages.length > 1 ? "current" : "all");
+      setPdfExportRange("");
+      setPdfExportDialog({
+        noteId: activeNote.id,
+        noteTitle: activeNote.title,
+        surface: pdfExportSurface,
+        pages,
+        currentPageId,
+      });
+    } catch (error) {
+      showImageNotice(error instanceof Error ? error.message : "Could not load pages for export.", true);
+    }
+  };
+
+  const pdfExportSelection = pdfExportDialog
+    ? selectPagesForPdfExport(pdfExportDialog.pages, pdfExportMode, {
+      currentPageId: pdfExportDialog.currentPageId,
+      customRange: pdfExportRange,
+    })
+    : null;
+  const pdfExportCurrentNumber = pdfExportDialog
+    ? Math.max(1, pdfExportDialog.pages.findIndex((page) => page.id === pdfExportDialog.currentPageId) + 1)
+    : 1;
+  const pdfExportBookmarkCount = pdfExportDialog
+    ? pdfExportDialog.pages.filter((page) => page.bookmark).length
+    : 0;
+
+  const confirmPdfExportSelection = async () => {
+    if (!pdfExportDialog || !pdfExportSelection || pdfExportSelection.error || !pdfExportSelection.pages.length || exportingPdf) return;
+    const { noteId, noteTitle, surface } = pdfExportDialog;
+    const selectedPages = pdfExportSelection.pages;
+    setPdfExportDialog(null);
+    await runPdfExport(noteId, noteTitle, surface, selectedPages);
+  };
+
   const confirmDeleteNote = async () => {
     if (!notePendingDelete) return;
     const deletedNote = notePendingDelete;
     const noteId = deletedNote.id;
     clearNoteDraft(deletedNote.userId, noteId);
-    const nextSelection = notes.find((note) => note.id !== noteId)?.id ?? null;
+    const deletedWasSelected = activeNote?.id === noteId || selectedNoteId === noteId;
+    const nextSelection = deletedWasSelected
+      ? pickFallbackNote(notes, new Set([noteId]), archivedNotebookIds)?.id ?? null
+      : selectedNoteId;
     const pendingSave = saveTimersRef.current.get(noteId);
     if (pendingSave) clearTimeout(pendingSave);
     saveTimersRef.current.delete(noteId);
@@ -864,7 +1175,7 @@ export default function NotesPage() {
     setNotePendingDelete(null);
     notesRef.current = notesRef.current.filter((note) => note.id !== noteId);
     setNotes((current) => current.filter((note) => note.id !== noteId));
-    setSelectedNoteId(nextSelection);
+    if (deletedWasSelected) setSelectedNoteId(nextSelection);
     setPageMenuOpen(false);
     setSaveState("saving");
     try {
@@ -880,7 +1191,7 @@ export default function NotesPage() {
 
   const importMarkdown = async (event: ChangeEvent<HTMLInputElement>) => {
     if (!user || !event.target.files?.length) return;
-    const targetId = importTargetId || effectiveFolderId || notebooks[0]?.id;
+    const targetId = importTargetId || effectiveFolderId || activeNotebooks[0]?.id || notebooks[0]?.id;
     const destination = targetId ? folderMap.get(targetId) : null;
     if (!destination) return;
     const imported: MarkdownNote[] = [];
@@ -938,7 +1249,7 @@ export default function NotesPage() {
   const globalResults = notes.filter((note) => matchesNote(note, searchQuery)).sort((a, b) => b.updatedAt - a.updatedAt);
   const pageResults = searchQuery.trim() ? workspaceIndex.filter(entry => `${entry.title} ${entry.text}`.toLowerCase().includes(searchQuery.trim().toLowerCase())) : [];
 
-  const renderFolder = (folder: NoteFolder, depth: number): React.ReactNode => {
+  const renderFolder = (folder: NoteFolder, depth: number, isArchivedBranch = false): React.ReactNode => {
     const children = folders.filter((item) => item.parentId === folder.id);
     const folderNotes = notes.filter((note) => note.folderId === folder.id);
     const expanded = expandedIds.has(folder.id);
@@ -946,14 +1257,16 @@ export default function NotesPage() {
     const folderCalendar = owningNotebook?.calendarId ? calendarMap.get(owningNotebook.calendarId) : null;
     const linkedCalendar = folder.kind === "notebook" ? folderCalendar : null;
     const selected = effectiveFolderId === folder.id && !activeNote;
-    const notebookDropClass = notebookDropTarget?.id === folder.id ? `is-drop-${notebookDropTarget.edge}` : "";
-    return <div key={folder.id} className="notes-tree-branch">
+    const notebookDropClass = !isArchivedBranch && notebookDropTarget?.id === folder.id ? `is-drop-${notebookDropTarget.edge}` : "";
+    const isMenuOpen = folderMenu?.folderId === folder.id;
+    const canDragNotebook = folder.kind === "notebook" && !isArchivedBranch && renamingFolderId !== folder.id;
+    return <div key={folder.id} className={`notes-tree-branch${isArchivedBranch ? " is-archived" : ""}`}>
       <div
-        className={`notes-tree-folder ${folder.kind === "notebook" ? "is-notebook" : ""} ${selected ? "is-selected" : ""} ${draggedNotebookId === folder.id ? "is-dragging" : ""} ${notebookDropClass}`}
+        className={`notes-tree-folder ${folder.kind === "notebook" ? "is-notebook" : ""} ${isArchivedBranch ? "is-archived" : ""} ${selected ? "is-selected" : ""} ${isMenuOpen ? "is-menu-open" : ""} ${draggedNotebookId === folder.id ? "is-dragging" : ""} ${notebookDropClass}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        draggable={folder.kind === "notebook" && renamingFolderId !== folder.id}
+        draggable={canDragNotebook}
         onDragStart={(event) => {
-          if (folder.kind !== "notebook") return;
+          if (!canDragNotebook) return;
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("text/notebook-id", folder.id);
           setDraggedNotebookId(folder.id);
@@ -961,12 +1274,12 @@ export default function NotesPage() {
         onDragEnd={() => { setDraggedNotebookId(null); setNotebookDropTarget(null); }}
         onDragOver={(event) => {
           event.preventDefault();
-          if (draggedNotebookId && folder.kind === "notebook") {
+          if (draggedNotebookId && folder.kind === "notebook" && !isArchivedBranch) {
             const bounds = event.currentTarget.getBoundingClientRect();
             setNotebookDropTarget({ id: folder.id, edge: event.clientY < bounds.top + bounds.height / 2 ? "before" : "after" });
             return;
           }
-          event.currentTarget.classList.add("is-drop-target");
+          if (!draggedNotebookId) event.currentTarget.classList.add("is-drop-target");
         }}
         onDragLeave={(event) => {
           event.currentTarget.classList.remove("is-drop-target");
@@ -976,16 +1289,17 @@ export default function NotesPage() {
           event.preventDefault();
           event.currentTarget.classList.remove("is-drop-target");
           const notebookId = event.dataTransfer.getData("text/notebook-id");
-          if (notebookId && folder.kind === "notebook") {
+          if (notebookId && folder.kind === "notebook" && !isArchivedBranch) {
             reorderNotebook(notebookId, folder.id, notebookDropTarget?.id === folder.id ? notebookDropTarget.edge : "before");
             setDraggedNotebookId(null);
             setNotebookDropTarget(null);
             return;
           }
-          moveNote(event.dataTransfer.getData("text/note-id"), folder.id);
+          const noteId = event.dataTransfer.getData("text/note-id");
+          if (noteId) moveNote(noteId, folder.id);
         }}
       >
-        {folder.kind === "notebook" && <span className="notes-notebook-drag-handle" title="Drag to reorder">{icon("drag_indicator", 15)}</span>}
+        {folder.kind === "notebook" && !isArchivedBranch && <span className="notes-notebook-drag-handle" title="Drag to reorder">{icon("drag_indicator", 15)}</span>}
         <button
           type="button"
           className={`notes-tree-chevron ${expanded ? "is-expanded" : ""}`}
@@ -995,9 +1309,9 @@ export default function NotesPage() {
             if (next.has(folder.id)) next.delete(folder.id); else next.add(folder.id);
             return next;
           })}
-          style={expanded && linkedCalendar ? { backgroundColor: linkedCalendar.backgroundColor ?? "#41e987", color: "#111" } : undefined}
+          style={expanded && linkedCalendar && !isArchivedBranch ? { backgroundColor: linkedCalendar.backgroundColor ?? "#41e987", color: "#111" } : undefined}
         >{icon("chevron_right", 17)}</button>
-        {icon(folder.kind === "notebook" ? (expanded ? "folder_open" : "folder") : (expanded ? "folder_open" : "folder"), 17)}
+        {icon(expanded ? "folder_open" : "folder", 17)}
         {renamingFolderId === folder.id ? <input
           className="notes-tree-rename"
           autoFocus
@@ -1032,34 +1346,68 @@ export default function NotesPage() {
           title="Click to expand or collapse · Double-click quickly to rename"
         >{folder.name}</button>}
         {linkedCalendar && <span className="notes-calendar-dot" title={`Linked to ${linkedCalendar.summary}`} style={{ backgroundColor: linkedCalendar.backgroundColor ?? "#41e987" }} />}
-        <button className="notes-tree-add" type="button" aria-label={`New note in ${folder.name}`} title="New note" onClick={() => createNote(folder.id)}>{icon("add", 16)}</button>
+        {!isArchivedBranch && <button className="notes-tree-add" type="button" aria-label={`New note in ${folder.name}`} title="New note" onClick={() => createNote(folder.id)}>{icon("add", 16)}</button>}
+        <button
+          className="notes-tree-action notes-tree-more"
+          type="button"
+          data-folder-menu-trigger={folder.id}
+          aria-label={`${folder.kind === "notebook" ? "Notebook" : "Folder"} options for ${folder.name}`}
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          title="More options"
+          onClick={(event) => { event.stopPropagation(); openFolderMenu(folder.id, event.currentTarget); }}
+        >{icon("more_horiz", 16)}</button>
       </div>
       {expanded && <div className="notes-tree-children">
-        {children.map((child) => renderFolder(child, depth + 1))}
+        {children.map((child) => renderFolder(child, depth + 1, isArchivedBranch))}
         {folderNotes.map((note) => {
           const calendarColor = folderCalendar?.backgroundColor;
           const noteIsSelected = activeNote?.id === note.id;
-          return <button
-            type="button"
+          return <div
             key={note.id}
             draggable
             onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/note-id", note.id); }}
-            onClick={() => selectNote(note)}
             className={`notes-tree-note ${noteIsSelected ? "is-selected" : ""}`}
             style={{
               paddingLeft: 36 + depth * 14,
               backgroundColor: noteIsSelected && calendarColor ? translucentCalendarColor(calendarColor, 0.2) : undefined,
               "--notes-note-accent": calendarColor ?? "var(--notes-accent)",
             } as CSSProperties}
-            title={note.title}
           >
-            {icon(iconForNote(note), 16, noteIsSelected ? calendarColor : undefined)}<span>{note.title || "Untitled note"}</span>
-          </button>;
+            <button
+              type="button"
+              className="notes-tree-note-main"
+              onClick={() => selectNote(note)}
+              title={note.title || "Untitled note"}
+            >
+              {icon(iconForNote(note), 16, noteIsSelected ? calendarColor : undefined)}<span>{note.title || "Untitled note"}</span>
+            </button>
+            <button
+              type="button"
+              className="notes-tree-action is-danger"
+              aria-label={`Delete ${note.title || "Untitled note"}`}
+              title="Delete note"
+              onClick={(event) => { event.stopPropagation(); setNotePendingDelete(note); }}
+            >{icon("delete", 15)}</button>
+          </div>;
         })}
         {!children.length && !folderNotes.length && <p className="notes-tree-empty" style={{ paddingLeft: 38 + depth * 14 }}>Empty folder</p>}
       </div>}
     </div>;
   };
+
+  const folderMenuTarget = folderMenu ? folderMap.get(folderMenu.folderId) ?? null : null;
+  const folderDeleteCounts = folderPendingDelete
+    ? {
+      subfolders: Math.max(0, collectDescendantFolderIds(folderPendingDelete.id, folders).size - 1),
+      notes: collectFolderNotes(folderPendingDelete.id, folders, notes).length,
+    }
+    : null;
+  const importFolders = [...folders].sort((first, second) => {
+    const firstArchived = Number(archivedNotebookIds.has(first.notebookId));
+    const secondArchived = Number(archivedNotebookIds.has(second.notebookId));
+    return firstArchived - secondArchived || first.sortOrder - second.sortOrder || first.createdAt - second.createdAt;
+  });
 
   return <div
     className={`notes-workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
@@ -1094,10 +1442,10 @@ export default function NotesPage() {
         <div className="notes-create-actions">
           <button type="button" onClick={() => createNote()} title="New note">{icon("note_add", 19)}<span>New note</span></button>
           <button type="button" onClick={createNotebook} title="New notebook">{icon("create_new_folder", 19)}<span>Notebook</span></button>
-          <button type="button" onClick={createSubfolder} disabled={!activeFolder} title="New subfolder">{icon("folder_copy", 19)}<span>Subfolder</span></button>
+          <button type="button" onClick={createSubfolder} disabled={!activeFolder || activeFolderIsArchived} title="New subfolder">{icon("folder_copy", 19)}<span>Subfolder</span></button>
         </div>
       </div>
-      <div className="notes-tree">
+      <div className="notes-tree" onScroll={() => { if (folderMenu) setFolderMenu(null); }}>
         {sidebarQuery ? <div className="notes-sidebar-results">
           <p className="notes-tree-label">SEARCH RESULTS</p>
           {sidebarResults.map((note) => <button type="button" key={note.id} onClick={() => selectNote(note)} className={`notes-search-result ${activeNote?.id === note.id ? "is-selected" : ""}`}>
@@ -1105,8 +1453,29 @@ export default function NotesPage() {
           </button>)}
           {!sidebarResults.length && <div className="notes-no-results">No notes match “{sidebarQuery}”</div>}
         </div> : <>
-          <p className="notes-tree-label">NOTEBOOKS <span>{notebooks.length}</span></p>
-          {notebooks.map((notebook) => renderFolder(notebook, 0))}
+          <div className="notes-tree-main">
+            <p className="notes-tree-label">NOTEBOOKS <span>{activeNotebooks.length}</span></p>
+            {activeNotebooks.map((notebook) => renderFolder(notebook, 0, false))}
+            {!activeNotebooks.length && <p className="notes-tree-empty notes-tree-empty-root">
+              {archivedNotebooks.length ? "All notebooks are archived" : "No notebooks yet"}
+            </p>}
+          </div>
+          {archivedNotebooks.length > 0 && <div className={`notes-archived-section${archivedOpen ? " is-open" : ""}`}>
+            <button
+              type="button"
+              className="notes-archived-toggle"
+              aria-expanded={archivedOpen}
+              onClick={() => setArchivedOpen((open) => !open)}
+            >
+              <span className={`notes-archived-chevron${archivedOpen ? " is-expanded" : ""}`}>{icon("chevron_right", 15)}</span>
+              {icon("archive", 14)}
+              <span className="notes-archived-label">Archived</span>
+              <span className="notes-archived-count">{archivedNotebooks.length}</span>
+            </button>
+            {archivedOpen && <div className="notes-archived-list">
+              {archivedNotebooks.map((notebook) => renderFolder(notebook, 0, true))}
+            </div>}
+          </div>}
         </>}
       </div>
       <div className="notes-sidebar-footer">
@@ -1121,7 +1490,7 @@ export default function NotesPage() {
         <div className="notes-editor-toolbar-left">
           <button type="button" className="notes-mobile-sidebar" aria-label="Open notes navigation" onClick={() => { setSidebarCollapsed(false); setSidebarOpen(true); }}>{icon("dock_to_right", 20)}</button>
           <div className="notes-breadcrumb">
-            {activeNote ? <><span>{folderMap.get(activeNote.notebookId)?.name ?? "Notes"}</span>{activeNote.folderId !== activeNote.notebookId && <>{icon("chevron_right", 15)}<span>{folderMap.get(activeNote.folderId)?.name}</span></>}</> : <span>Notes</span>}
+            {activeNote ? <><span>{folderMap.get(activeNote.notebookId)?.name ?? "Notes"}{archivedNotebookIds.has(activeNote.notebookId) ? " (Archived)" : ""}</span>{activeNote.folderId !== activeNote.notebookId && <>{icon("chevron_right", 15)}<span>{folderMap.get(activeNote.folderId)?.name}</span></>}</> : <span>Notes</span>}
           </div>
         </div>
         <div ref={setWorkspaceHeaderTarget} className="notes-workspace-header ink-ui" />
@@ -1140,11 +1509,26 @@ export default function NotesPage() {
           >{icon("vertical_split", 19)}</button>}
           <button type="button" className="notes-toolbar-search" onClick={() => setSearchOpen(true)} title="Global search (Ctrl + S)">{icon("search", 19)}</button>
 
-          <div className="notes-page-menu-wrap">
-            <button type="button" className="notes-page-menu-trigger" aria-label="Page options" onClick={() => setPageMenuOpen((open) => !open)}>{icon("more_horiz", 21)}</button>
+          <div className="notes-page-menu-wrap" ref={pageMenuRef}>
+            <button type="button" className="notes-page-menu-trigger" aria-label="Page options" aria-expanded={pageMenuOpen} onClick={() => setPageMenuOpen((open) => !open)}>{icon("more_horiz", 21)}</button>
             {pageMenuOpen && <div className="notes-page-menu">
               <button type="button" disabled={!activeNote || copyingWorkspace} onClick={() => { if (!activeNote) return; setPageMenuOpen(false); setCopyingWorkspace(true); showImageNotice("Copying the whole note…"); void import("@/lib/note-workspace-copy").then(async ({ copyNoteWorkspace }) => { await saveMarkdownNote(activeNote); const copy = await copyNoteWorkspace(activeNote, showImageNotice); setSelectedNoteId(copy.id); showImageNotice("Note copied with its pages, PDFs, and recordings."); }).catch(e => showImageNotice(e.message, true)).finally(() => setCopyingWorkspace(false)); }}>{icon("content_copy", 18)}<span><strong>{copyingWorkspace ? "Copying note…" : "Duplicate note"}</strong><small>Copy all tabs, pages, and files</small></span></button>
-              <button type="button" onClick={downloadActiveNote} disabled={!activeNote || exportSurfaces?.noteId !== activeNote.id}>{icon("download", 18)}<span><strong>Export Markdown</strong><small>Download each typed page as .md</small></span></button>
+              {showPdfExportInMenu ? <>
+                <button type="button" onClick={() => void downloadActivePdf()} disabled={!activeNote || !pdfExportSurface || exportingPdf}>
+                  {icon("download", 18)}
+                  <span>
+                    <strong>{exportingPdf ? "Exporting PDF…" : "Download PDF"}</strong>
+                    <small>{pdfExportSurface ? (pdfExportSurface.kind === "pdf" ? "Save PDF with annotations" : "Download all pages as .pdf") : "Import a PDF first"}</small>
+                  </span>
+                </button>
+                {pdfExportSurface && <button type="button" onClick={() => void openPdfExportPicker()} disabled={exportingPdf}>
+                  {icon("filter_none", 18)}
+                  <span>
+                    <strong>Export specific pages…</strong>
+                    <small>Current page, bookmarks, or range</small>
+                  </span>
+                </button>}
+              </> : <button type="button" onClick={downloadActiveNote} disabled={!activeNote || exportSurfaces?.noteId !== activeNote.id}>{icon("download", 18)}<span><strong>Export Markdown</strong><small>Download each typed page as .md</small></span></button>}
               <button type="button" className="is-danger" onClick={() => { if (activeNote) setNotePendingDelete(activeNote); setPageMenuOpen(false); }} disabled={!activeNote}>{icon("delete", 18)}<span><strong>Delete note</strong><small>Remove this page permanently</small></span></button>
             </div>}
           </div>
@@ -1176,7 +1560,7 @@ export default function NotesPage() {
             <span>Edited {new Date(activeNote.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
             <span>{typedSurfaceActive ? "Markdown" : activeNote.initialSurface === "pdf" ? "PDF" : activeNote.initialSurface === "whiteboard" ? "Whiteboard" : activeNote.initialSurface === "canvas" ? "Infinite canvas" : activeNote.initialSurface === "ink" ? "Handwritten pages" : "Pages"}</span>
           </div>
-          <NoteWorkspace onExportSurfaces={captureSurfaces} headerTarget={workspaceHeaderTarget} key={`${activeNote.id}:${workspaceVersion}`} note={activeNote} calendarId={folderMap.get(activeNote.notebookId)?.calendarId} onSurfaceChange={setTypedSurfaceId} onInsert={(markdown) => {
+          <NoteWorkspace onExportSurfaces={captureSurfaces} onActiveSurfaceChange={captureActiveSurface} headerTarget={workspaceHeaderTarget} key={`${activeNote.id}:${workspaceVersion}`} note={activeNote} calendarId={folderMap.get(activeNote.notebookId)?.calendarId} onSurfaceChange={setTypedSurfaceId} onInsert={(markdown) => {
             if (markdown.includes("committed-drawing:")) setFormattedPreviewOpen(true);
             const cursor = Math.min(lastTypedCursorRef.current, activeNote.content.length);
             const content = `${activeNote.content.slice(0, cursor)}\n\n${markdown}\n\n${activeNote.content.slice(cursor)}`;
@@ -1193,7 +1577,7 @@ export default function NotesPage() {
               history={contentHistoryRef.current} notes={notes} iconForNote={iconForNote}
               editorMode={editorMode} formattedPreviewOpen={formattedPreviewOpen} setFormattedPreviewOpen={setFormattedPreviewOpen}
               editorShell={editorShell} documentScrollRef={documentScrollRef} standalone={standalone}
-              historyBlocked={Boolean(searchOpen || settingsOpen || notePendingDelete)}
+              historyBlocked={Boolean(searchOpen || settingsOpen || notePendingDelete || folderPendingDelete || pdfExportDialog)}
               onCursor={cursor => { if (surface.id === "main") lastTypedCursorRef.current = cursor; }}
               showImageNotice={showImageNotice} setImageUploadNotice={setImageUploadNotice}
             />}
@@ -1222,11 +1606,123 @@ export default function NotesPage() {
           <p>{searchQuery ? `${globalResults.length} result${globalResults.length === 1 ? "" : "s"}` : "Recently edited"}</p>
           {globalResults.slice(0, 30).map((note) => <button type="button" key={note.id} onClick={() => selectNote(note)}>
             <span className="notes-search-modal-icon">{icon(iconForNote(note), 20)}</span>
-            <span><strong>{note.title}</strong><small>{contextSnippet(note.content, searchQuery)}</small><em>{folderMap.get(note.notebookId)?.name ?? "Notes"} / {folderMap.get(note.folderId)?.name ?? "Unfiled"}</em></span>
+            <span><strong>{note.title}</strong><small>{contextSnippet(note.content, searchQuery)}</small><em>{folderMap.get(note.notebookId)?.name ?? "Notes"}{archivedNotebookIds.has(note.notebookId) ? " (Archived)" : ""} / {folderMap.get(note.folderId)?.name ?? "Unfiled"}</em></span>
             {icon("north_west", 17)}
           </button>)}
           {pageResults.slice(0, 50).map(entry => <button type="button" key={`${entry.noteId}:${entry.surfaceId}:${entry.pageId ?? ""}`} onClick={() => { const note = notes.find(n => n.id === entry.noteId); if (!note) return; const query = new URLSearchParams({ note: note.id, surface: entry.surfaceId, ...(entry.pageId ? { page: entry.pageId } : {}) }); window.history.replaceState(null, "", `${location.pathname}?${query}`); void import("@/lib/ink-service").then(({ saveInk, surfacePath }) => saveInk(surfacePath(note.id), { id: entry.surfaceId, hidden: false })).catch(e => showImageNotice(e.message, true)); setWorkspaceVersion(v => v + 1); selectNote(note); }}><span className="notes-search-modal-icon">{icon(noteKindIcon(entry.kind ?? "ink"), 20)}</span><span><strong>{entry.title}</strong><small>{contextSnippet(entry.text, searchQuery)}</small></span>{icon("north_west", 17)}</button>)}
           {!globalResults.length && !pageResults.length && <div className="notes-search-empty">{icon("search_off", 28)}<strong>No matching notes</strong><span>Try another title or phrase.</span></div>}
+        </div>
+      </div>
+    </div>}
+
+    {folderMenu && folderMenuTarget && typeof document !== "undefined" && createPortal(
+      <div
+        className={`notes-folder-menu${folderMenu.openUp ? " is-open-up" : ""}`}
+        role="menu"
+        style={{ left: folderMenu.left, top: folderMenu.top }}
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setFolderMenu(null);
+            setRenamingFolderId(folderMenuTarget.id);
+          }}
+        >
+          {icon("edit", 16)}
+          <span>Rename</span>
+        </button>
+        {folderMenuTarget.kind === "notebook" && <button
+          type="button"
+          role="menuitem"
+          onClick={() => setNotebookArchived(folderMenuTarget, !folderMenuTarget.archived)}
+        >
+          {icon(folderMenuTarget.archived ? "unarchive" : "archive", 16)}
+          <span>{folderMenuTarget.archived ? "Unarchive notebook" : "Archive notebook"}</span>
+        </button>}
+        <button
+          type="button"
+          role="menuitem"
+          className="is-danger"
+          onClick={() => {
+            setFolderMenu(null);
+            setFolderPendingDelete(folderMenuTarget);
+          }}
+        >
+          {icon("delete", 16)}
+          <span>{folderMenuTarget.kind === "notebook" ? "Delete notebook" : "Delete folder"}</span>
+        </button>
+      </div>,
+      document.body,
+    )}
+
+    {pdfExportDialog && pdfExportSelection && <div className="notes-modal-layer notes-delete-layer" role="dialog" aria-modal="true" aria-labelledby="notes-pdf-export-title" onMouseDown={(event) => { if (event.currentTarget === event.target) setPdfExportDialog(null); }}>
+      <div className="notes-pdf-export-dialog">
+        <div className="notes-pdf-export-header">
+          <div>
+            <h2 id="notes-pdf-export-title">Export PDF</h2>
+            <p>{pdfExportFilename(pdfExportDialog.noteTitle, pdfExportDialog.surface)}</p>
+          </div>
+          <button type="button" aria-label="Close export options" onClick={() => setPdfExportDialog(null)}>{icon("close", 18)}</button>
+        </div>
+        <div className="notes-pdf-export-options" role="radiogroup" aria-label="Pages to include">
+          <button type="button" role="radio" aria-checked={pdfExportMode === "all"} className={pdfExportMode === "all" ? "is-selected" : ""} onClick={() => setPdfExportMode("all")}>
+            {icon("description", 18)}
+            <span><strong>All pages</strong><small>{pdfExportDialog.pages.length} page{pdfExportDialog.pages.length === 1 ? "" : "s"}</small></span>
+          </button>
+          <button type="button" role="radio" aria-checked={pdfExportMode === "current"} className={pdfExportMode === "current" ? "is-selected" : ""} onClick={() => setPdfExportMode("current")}>
+            {icon("find_in_page", 18)}
+            <span><strong>Current page</strong><small>Page {pdfExportCurrentNumber} of {pdfExportDialog.pages.length}</small></span>
+          </button>
+          <button type="button" role="radio" aria-checked={pdfExportMode === "bookmarks"} disabled={!pdfExportBookmarkCount} className={pdfExportMode === "bookmarks" ? "is-selected" : ""} onClick={() => setPdfExportMode("bookmarks")}>
+            {icon("bookmark", 18)}
+            <span><strong>Bookmarked pages</strong><small>{pdfExportBookmarkCount ? `${pdfExportBookmarkCount} bookmarked` : "No bookmarks yet"}</small></span>
+          </button>
+          <button type="button" role="radio" aria-checked={pdfExportMode === "custom"} className={pdfExportMode === "custom" ? "is-selected" : ""} onClick={() => setPdfExportMode("custom")}>
+            {icon("format_list_numbered", 18)}
+            <span><strong>Custom range</strong><small>Pick specific pages or ranges</small></span>
+          </button>
+        </div>
+        {pdfExportMode === "custom" && <div className="notes-pdf-export-range">
+          <label>
+            <span>Page numbers (1–{pdfExportDialog.pages.length})</span>
+            <input
+              autoFocus
+              value={pdfExportRange}
+              onChange={(event) => setPdfExportRange(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void confirmPdfExportSelection(); }}
+              placeholder={`e.g. 1-${Math.min(3, pdfExportDialog.pages.length)}${pdfExportDialog.pages.length > 4 ? `, ${pdfExportDialog.pages.length}` : ""}`}
+            />
+          </label>
+          <small className={pdfExportSelection.error && pdfExportRange.trim() ? "is-error" : ""}>
+            {pdfExportRange.trim()
+              ? (pdfExportSelection.error ?? `Exports ${pdfExportSelection.pages.length} page${pdfExportSelection.pages.length === 1 ? "" : "s"}`)
+              : "Separate single pages or ranges with commas."}
+          </small>
+        </div>}
+        <div className="notes-delete-actions">
+          <button type="button" onClick={() => setPdfExportDialog(null)}>Cancel</button>
+          <button
+            type="button"
+            className="is-primary"
+            disabled={exportingPdf || Boolean(pdfExportSelection.error) || !pdfExportSelection.pages.length}
+            onClick={() => void confirmPdfExportSelection()}
+          >
+            {icon("download", 17)}
+            {pdfExportSelection.pages.length ? `Download (${pdfExportSelection.pages.length})` : "Download PDF"}
+          </button>
+        </div>
+      </div>
+    </div>}
+
+    {folderPendingDelete && folderDeleteCounts && <div className="notes-modal-layer notes-delete-layer" style={{ zIndex: 200, alignItems: "center", paddingTop: 24, background: "rgba(0, 0, 0, .48)", backdropFilter: "none" }} role="alertdialog" aria-modal="true" aria-labelledby="notes-delete-folder-title" aria-describedby="notes-delete-folder-description" onMouseDown={(event) => { if (event.currentTarget === event.target && !deletingFolder) setFolderPendingDelete(null); }}>
+      <div className="notes-delete-dialog" style={{ width: "min(420px, 100%)", padding: 25, border: "1px solid var(--border)", borderRadius: 19, background: "var(--surface)", boxShadow: "0 28px 90px rgba(0, 0, 0, .42)", textAlign: "center" }}>
+        <span className="notes-delete-icon" style={{ width: 48, height: 48, display: "grid", placeItems: "center", margin: "0 auto 16px", border: "1px solid color-mix(in srgb, var(--error) 35%, var(--border))", borderRadius: 14, background: "color-mix(in srgb, var(--error) 11%, transparent)", color: "var(--error)" }}>{icon("delete", 24)}</span>
+        <h2 id="notes-delete-folder-title" style={{ margin: 0, color: "var(--primary)", fontSize: 19, fontWeight: 760 }}>Delete this {folderPendingDelete.kind === "notebook" ? "notebook" : "folder"}?</h2>
+        <p id="notes-delete-folder-description" style={{ margin: "8px auto 23px", color: "var(--secondary)", fontSize: 12, lineHeight: 1.55 }}><strong style={{ color: "var(--primary)", fontWeight: 680 }}>“{folderPendingDelete.name}”</strong> {formatFolderDeleteSummary(folderDeleteCounts.subfolders, folderDeleteCounts.notes)}</p>
+        <div className="notes-delete-actions" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+          <button type="button" disabled={deletingFolder} style={{ minHeight: 42, display: "flex", alignItems: "center", justifyContent: "center", padding: "9px 13px", border: "1px solid var(--border)", borderRadius: 11, background: "var(--surface-variant)", color: "var(--primary)", cursor: "pointer", fontSize: 11, fontWeight: 720 }} onClick={() => setFolderPendingDelete(null)}>Cancel</button>
+          <button type="button" className="is-danger" disabled={deletingFolder} style={{ minHeight: 42, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "9px 13px", border: "1px solid var(--error)", borderRadius: 11, background: "var(--error)", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 720 }} autoFocus onClick={() => void confirmDeleteFolder()}>{icon("delete", 17)} {deletingFolder ? "Deleting…" : `Delete ${folderPendingDelete.kind === "notebook" ? "notebook" : "folder"}`}</button>
         </div>
       </div>
     </div>}
@@ -1251,7 +1747,7 @@ export default function NotesPage() {
             <div className="notes-settings-heading"><div><h3>Import Markdown</h3><p>Each .md file becomes a separate page. A leading H1 becomes the page title.</p></div>{icon("upload_file", 23)}</div>
             <div className="notes-import-row">
               <label><span>Import into</span><select value={importTargetId || effectiveFolderId || ""} onChange={(event) => setImportTargetId(event.target.value)}>
-                {folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.kind === "notebook" ? "▰ " : "— "}{folder.name}</option>)}
+                {importFolders.map((folder) => <option value={folder.id} key={folder.id}>{folder.kind === "notebook" ? "▰ " : "— "}{folder.name}{archivedNotebookIds.has(folder.notebookId) ? " (Archived)" : ""}</option>)}
               </select></label>
               <input ref={importInputRef} type="file" accept=".md,text/markdown,text/plain" multiple hidden onChange={(event) => void importMarkdown(event)} />
               <button type="button" onClick={() => importInputRef.current?.click()}>{icon("upload", 18)} Choose .md files</button>
@@ -1262,7 +1758,7 @@ export default function NotesPage() {
             <div className="notes-settings-heading"><div><h3>Calendar layers</h3><p>Link a synced Google Calendar layer to a notebook. Its colour appears throughout the notebook tree.</p></div>{icon("calendar_month", 23)}</div>
             <div className="notes-calendar-links">
               {notebooks.map((notebook) => <label key={notebook.id}>
-                <span><i style={{ backgroundColor: notebook.calendarId ? calendarMap.get(notebook.calendarId)?.backgroundColor ?? "#41e987" : "var(--border)" }} />{notebook.name}</span>
+                <span><i style={{ backgroundColor: notebook.calendarId ? calendarMap.get(notebook.calendarId)?.backgroundColor ?? "#41e987" : "var(--border)" }} />{notebook.name}{notebook.archived ? " (Archived)" : ""}</span>
                 <select value={notebook.calendarId ?? ""} onChange={(event) => setNotebookCalendar(notebook, event.target.value)}>
                   <option value="">No calendar linked</option>
                   {calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.summary}{calendar.primary ? " (primary)" : ""}</option>)}

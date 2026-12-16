@@ -24,6 +24,7 @@ export interface NoteFolder {
   parentId: string | null;
   notebookId: string;
   calendarId: string | null;
+  archived?: boolean;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -56,6 +57,7 @@ function folderFromFirestore(id: string, data: Record<string, unknown>): NoteFol
     parentId: typeof data.parentId === "string" ? data.parentId : null,
     notebookId: typeof data.notebookId === "string" ? data.notebookId : id,
     calendarId: typeof data.calendarId === "string" ? data.calendarId : null,
+    archived: Boolean(data.archived),
     sortOrder: asNumber(data.sortOrder),
     createdAt: asNumber(data.createdAt),
     updatedAt: asNumber(data.updatedAt),
@@ -140,7 +142,7 @@ export function subscribeToMarkdownNotes(userId: string, callback: (notes: Markd
 }
 
 export async function saveNoteFolder(folder: NoteFolder): Promise<void> {
-  await setDoc(doc(db, FOLDER_COLLECTION, folder.id), { ...folder });
+  await setDoc(doc(db, FOLDER_COLLECTION, folder.id), { ...folder, archived: Boolean(folder.archived) });
 }
 
 /** Atomically persists notebook ordering so other devices never see a partial reorder. */
@@ -148,7 +150,18 @@ export async function saveNoteFolderOrder(folders: NoteFolder[]): Promise<void> 
   for (let start = 0; start < folders.length; start += 500) {
     const batch = writeBatch(db);
     folders.slice(start, start + 500).forEach((folder) => {
-      batch.set(doc(db, FOLDER_COLLECTION, folder.id), { ...folder });
+      batch.set(doc(db, FOLDER_COLLECTION, folder.id), { ...folder, archived: Boolean(folder.archived) });
+    });
+    await batch.commit();
+  }
+}
+
+export async function deleteNoteFolders(folderIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(folderIds)).filter(Boolean);
+  for (let start = 0; start < uniqueIds.length; start += 400) {
+    const batch = writeBatch(db);
+    uniqueIds.slice(start, start + 400).forEach((folderId) => {
+      batch.delete(doc(db, FOLDER_COLLECTION, folderId));
     });
     await batch.commit();
   }

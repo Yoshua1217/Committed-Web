@@ -14,7 +14,7 @@ import { bindInkTabScroll } from "@/lib/ink-scroll";
 const InkEditor = dynamic(() => import("./ink-editor"), { ssr: false, loading: () => <div className="ink-empty">Opening writing tools…</div> });
 const CanvasPage = dynamic(() => import("./canvas-page"), { ssr: false, loading: () => <div className="ink-empty">Opening canvas…</div> });
 const MAIN: NoteSurface = { id: "main", kind: "typed", name: "Notes", order: -1 };
-export default function NoteWorkspace({ note, calendarId, children, onInsert, onSurfaceChange, onExportSurfaces, headerTarget }: { onExportSurfaces?: (value: { noteId: string; surfaces: NoteSurface[] }) => void; headerTarget?: HTMLDivElement | null; note: MarkdownNote; calendarId?: string | null; children: (surface: NoteSurface, readContent: () => string, saveContent: (value: string) => void, standalone: boolean) => ReactNode; onInsert: (markdown: string) => void; onSurfaceChange: (surfaceId: string | null) => void }) {
+export default function NoteWorkspace({ note, calendarId, children, onInsert, onSurfaceChange, onActiveSurfaceChange, onExportSurfaces, headerTarget }: { onExportSurfaces?: (value: { noteId: string; surfaces: NoteSurface[] }) => void; onActiveSurfaceChange?: (value: { noteId: string; surface: NoteSurface | null }) => void; headerTarget?: HTMLDivElement | null; note: MarkdownNote; calendarId?: string | null; children: (surface: NoteSurface, readContent: () => string, saveContent: (value: string) => void, standalone: boolean) => ReactNode; onInsert: (markdown: string) => void; onSurfaceChange: (surfaceId: string | null) => void }) {
 
   const [syncStatusTarget, setSyncStatusTarget] = useState<HTMLDivElement | null>(null);
   const tabbarRef = useRef<HTMLDivElement>(null);
@@ -60,6 +60,7 @@ export default function NoteWorkspace({ note, calendarId, children, onInsert, on
   }, [activeTab?.id, headerTarget]);
   const visibleTypedId = activeTab?.kind === "typed" ? activeTab.id : tabs.find(tab => tab.id === second && tab.kind === "typed")?.id ?? null;
   useEffect(() => { onSurfaceChange(visibleTypedId); }, [visibleTypedId, onSurfaceChange]);
+  useEffect(() => { onActiveSurfaceChange?.({ noteId: note.id, surface: activeTab ?? null }); }, [activeTab, note.id, onActiveSurfaceChange]);
   const select = (id: string) => { if (id === second) setSecond(activeTab?.id ?? ""); if (activeTab && id !== activeTab?.id) history.current.push(activeTab?.id); setHistoryCount(history.current.length); setActive(id); localStorage.setItem(`ink-surface:${note.userId}:${note.id}`, id); };
   const saveSurface = (surface: NoteSurface) => {
     latestSurfaces.current.set(surface.id, surface);

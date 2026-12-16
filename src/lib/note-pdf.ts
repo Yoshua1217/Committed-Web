@@ -58,9 +58,16 @@ export async function downloadBlob(blob: Blob, name: string) {
     const files = registerPlugin<{ saveFile: (options: { name: string; mimeType: string; data: string }) => Promise<void> }>("NoteFiles");
     await files.saveFile({ name, mimeType: blob.type, data: dataUrl.split(",")[1] }); return;
   }
-  const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body?.appendChild(a);
+  a.click();
+  a.remove?.();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-export async function exportSurfacePdf(noteId: string, surface: NoteSurface, pages: InkPage[], progress: (message: string) => void) {
+export async function exportSurfacePdf(noteId: string, surface: NoteSurface, pages: InkPage[], progress: (message: string) => void, filename?: string) {
   const { PDFDocument } = await import("pdf-lib");
   const output = await PDFDocument.create();
   const source = surface.pdfPath ? await PDFDocument.load(await (await readNoteFile(surface.pdfPath)).arrayBuffer()) : null;
@@ -78,9 +85,12 @@ export async function exportSurfacePdf(noteId: string, surface: NoteSurface, pag
       const w = destination.getWidth(), h = destination.getHeight();
       destination.drawPage(embedded, { x: angle === 180 || angle === 270 ? w : 0, y: angle === 90 || angle === 180 ? h : 0, width: angle % 180 ? h : w, height: angle % 180 ? w : h, rotate: degrees(-angle) });
     }
-    const png = await objectsPng(objects, page.paper, Boolean(hasPdf));
-    const overlay = await output.embedPng(await png.arrayBuffer());
-    destination.drawImage(overlay, { x: 0, y: 0, width: destination.getWidth(), height: destination.getHeight() });
+    if (!hasPdf || objects.length > 0) {
+      const png = await objectsPng(objects, page.paper, Boolean(hasPdf));
+      const overlay = await output.embedPng(await png.arrayBuffer());
+      destination.drawImage(overlay, { x: 0, y: 0, width: destination.getWidth(), height: destination.getHeight() });
+    }
   }
-  await downloadBlob(new Blob([new Uint8Array(await output.save())], { type: "application/pdf" }), `${surface.name.replace(/\.pdf$/i, "")}-annotated.pdf`);
+  const safeName = filename ?? `${surface.name.replace(/\.pdf$/i, "").replace(/[\\/:*?"<>|]+/g, "-").trim() || "Note"}-annotated.pdf`;
+  await downloadBlob(new Blob([new Uint8Array(await output.save())], { type: "application/pdf" }), safeName);
 }

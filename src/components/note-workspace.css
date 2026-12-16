@@ -230,8 +230,6 @@
 .ink-dialog { background: var(--surface); color: var(--primary); border: 1px solid var(--border); border-radius: 18px; padding: 24px; width: min(100%, 540px); max-height: 90dvh; overflow-y: auto; box-shadow: 0 20px 60px #0003; }
 .ink-dialog-title { display: flex; align-items: center; justify-content: space-between; }
 .ink-workspace-settings { width: min(100%, 760px); }
-.ink-workspace-settings .ink-settings-export { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
-.ink-settings-export .ink-tool-icon { width: 18px; height: 18px; }
 .ink-settings-tabs { display: flex; gap: 6px; margin-bottom: 18px; }
 .ink-view-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .ink-ui .ink-view-options button { display: flex; flex-direction: column; gap: 6px; padding: 12px; text-align: left; }

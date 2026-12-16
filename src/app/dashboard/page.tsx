@@ -81,7 +81,8 @@ export default function DashboardHome() {
   }, []);
 
   const grouped = homeTasks(tasks, today);
-  const recentNotes = recentHomeNotes(notes);
+  const archivedNotebookIds = new Set(folders.filter((folder) => folder.kind === "notebook" && folder.archived).map((folder) => folder.id));
+  const recentNotes = recentHomeNotes(notes.filter((note) => !archivedNotebookIds.has(note.notebookId)));
   const day = habitDay(habits, completions, today);
   const habitsReady = loaded.habits && loaded.completions;
   const dueCheckIns = scheduledCheckIns.filter((item) => item.status === "pending" && item.dueAt <= clock);
@@ -102,10 +103,11 @@ export default function DashboardHome() {
     noteCreating.current = true; setCreatingNote(true); setNoteError("");
     try {
       const now = Date.now();
-      let destination = folders.find((folder) => folder.id === recentNotes[0]?.folderId) ?? folders.find((folder) => folder.kind === "notebook");
+      let destination = folders.find((folder) => folder.id === recentNotes[0]?.folderId && !archivedNotebookIds.has(folder.notebookId))
+        ?? folders.find((folder) => folder.kind === "notebook" && !folder.archived);
       if (!destination) {
         const id = generateNotesId();
-        destination = { id, userId: user.uid, name: "Personal", kind: "notebook", parentId: null, notebookId: id, calendarId: null, sortOrder: now, createdAt: now, updatedAt: now };
+        destination = { id, userId: user.uid, name: "Personal", kind: "notebook", parentId: null, notebookId: id, calendarId: null, archived: false, sortOrder: now, createdAt: now, updatedAt: now };
         await saveNoteFolder(destination);
       }
       const note: MarkdownNote = { id: generateNotesId(), userId: user.uid, folderId: destination.id, notebookId: destination.notebookId, title: "Untitled note", content: "", sortOrder: now, createdAt: now, updatedAt: now };
