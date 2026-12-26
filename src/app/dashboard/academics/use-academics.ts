@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { bridgePort, retention, type LocalMode, type Snapshot } from "@/lib/academics";
+import { bridgePort, browserTestPort, retention, type Course, type Material, type LocalMode, type Snapshot } from "@/lib/academics";
+import type { NoteAction } from "@/lib/academics-pdf";
+import { createNotebook, type LocalNotebook } from "./local-notebook";
 import { demoSnapshot } from "@/lib/academics-demo";
-
+import { localOrigin } from "@/lib/academics-setup";
 import type { GradingPlan } from "@/lib/academics-grading";
 
 const messages = {
@@ -23,7 +25,12 @@ const messages = {
   cache: "Windows could not open or update the protected cache. Check your local profile and disk space.",
   file: "This file requires a different host, a redirect or an unsupported format. Open the original in Canvas.",
   extraction: "No readable text was found. Scans, protected documents and some encoded files need the original viewer.",
-  changed: "The material has changed in Canvas. Sync again before indexing.",
+  changed: "This material has changed in Canvas. Sync again to get the new version.",
+  pdf: "This PDF is damaged, protected or outside the 200-page limit. Open the original in Canvas.",
+  uncached: "There is no local copy of this PDF yet. Reconnect in personal mode to open it once.",
+  quota: "This computer’s Canvas notebook has reached its storage limit. Existing notes are unchanged.",
+  conflict: "This page has changed elsewhere. Reopen the note to see the saved version. Your changes did not replace it.",
+  annotation: "This annotation exceeds the page limit or uses an unsupported format. Undo your last change and retry.",
   local: "Pairing is available only in Committed on this computer at http://localhost:3000.",
 };
 
@@ -35,16 +42,15 @@ type ResponseData = { snapshot: Snapshot | null; mode: LocalMode; session?: stri
 // Tab memory only. A new Firebase user object cannot inherit a previous
 // account's capability. The browser never receives a Canvas credential.
 const sessions = new WeakMap<User, Session>();
+const examples = new WeakMap<User, Snapshot>();
+const notebooks = new WeakMap<User, { session?: Session; notebook: LocalNotebook }>();
 
-export function localOrigin() {
-  return typeof window !== "undefined" && ["http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:3016"].includes(window.location.origin);
-}
-
-async function request(action: Action, profile: string, key: string, data: object): Promise<ResponseData> {
+async function transport(action: Action | NoteAction, profile: string, key: string, data: object) {
   if (!localOrigin()) throw new Error(messages.local);
   let response: Response;
   try {
-    response = await fetch(`http://127.0.0.1:${bridgePort}/${action}`, {
+    const port = window.location.origin === "http://127.0.0.1:3016" ? browserTestPort : bridgePort;
+    response = await fetch(`http://127.0.0.1:${port}/${action}`, {
       method: "POST", mode: "cors", credentials: "omit", cache: "no-store", redirect: "error",
       referrerPolicy: "no-referrer", signal: AbortSignal.timeout(action === "sync" ? 150000 : 60000),
       headers: {
@@ -61,6 +67,27 @@ async function request(action: Action, profile: string, key: string, data: objec
     const code: keyof typeof messages = result?.error;
     throw new Error(Object.hasOwn(messages, code) ? messages[code] : messages.invalid);
   }
+  return result;
+}
+
+export function notebookFor(user: User) {
+  const session = sessions.get(user);
+  const previous = notebooks.get(user);
+  if (previous && previous.session === session) return previous.notebook;
+  const expired = () => sessions.get(user) !== session || (!!session && Date.now() >= session.expires);
+  const notebook = createNotebook(session?.mode ?? "demo", async (action, data) => {
+    if (!session || expired()) throw new Error(messages.expired);
+    const result = await transport(action, session.profile, session.key, data);
+    if (sessions.get(user) !== session || !result) throw new Error(messages.expired);
+    session.expires = Date.now() + 30 * 60_000;
+    return result;
+  }, expired);
+  notebooks.set(user, { session, notebook });
+  return notebook;
+}
+
+async function request(action: Action, profile: string, key: string, data: object): Promise<ResponseData> {
+  const result = await transport(action, profile, key, data);
   if (action === "disconnect") return result;
   if (!result || !["mock", "offline", "live"].includes(result.mode) ||
     (action === "pair" && !/^[a-f0-9]{64}$/.test(result.session)) ||
@@ -78,10 +105,14 @@ async function profileHash(user: User) {
 export function useAcademics(user: User) {
   const [existing] = useState(() => sessions.get(user));
   const [mode, setMode] = useState<LocalMode | "demo">(existing?.mode ?? "demo");
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(() => existing ? null : demoSnapshot(new Date()));
-  const [pending, setPending] = useState<Action | null>(existing ? "snapshot" : null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(() => existing ? null : examples.get(user) ?? demoSnapshot(new Date()));
+  const [pending, setPending] = useState<Action | "openPdf" | null>(existing ? "snapshot" : null);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (mode === "demo" && snapshot) examples.set(user, snapshot);
+  }, [mode, snapshot, user]);
 
   useEffect(() => {
     if (!existing) return;
@@ -178,7 +209,22 @@ export function useAcademics(user: User) {
     return true;
   }
 
-  return { mode, snapshot, pending, error, now, run, mark, applyGrading, dismiss: () => setError("") };
+  async function openPdf(course: Course, material: Material) {
+    if (pending) return false;
+    setPending("openPdf");
+    setError("");
+    try {
+      const book = notebookFor(user);
+      if (mode !== book.mode || book.expired()) throw new Error(messages.expired);
+      await book.open(course, material);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error && Object.values(messages).includes(e.message) ? e.message : messages.pdf);
+      return false;
+    } finally { setPending(null); }
+  }
+
+  return { mode, snapshot, pending, error, now, run, mark, applyGrading, openPdf, dismiss: () => setError("") };
 }
 
 export type Academics = ReturnType<typeof useAcademics>;

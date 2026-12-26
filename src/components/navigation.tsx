@@ -15,15 +15,13 @@ interface NavItem {
 const navItems: NavItem[] = [
   { label: "Home", path: "/dashboard", icon: "home" },
   { label: "Calendar", path: "/dashboard/calendar", icon: "calendar" },
-  { label: "Overview", path: "/dashboard/overview", icon: "overview" },
   { label: "Habits", path: "/dashboard/habits", icon: "habit" },
   { label: "Bible", path: "/dashboard/bible", icon: "bible" },
-  { label: "Tasks", path: "/dashboard/tasks", icon: "task" },
-  { label: "Projects", path: "/dashboard/ideas", icon: "project" },
-  { label: "Tools", path: "/dashboard/tools", icon: "tools" },
   { label: "Workouts", path: "/dashboard/workouts", icon: "workouts" },
   { label: "Notes", path: "/dashboard/notes", icon: "notes" },
   { label: "Academics", path: "/dashboard/academics", icon: "academics" },
+  { label: "Projects", path: "/dashboard/ideas", icon: "project" },
+  { label: "Tools", path: "/dashboard/tools", icon: "tools" },
 ];
 
 const mobileNavPaths = [
@@ -31,7 +29,7 @@ const mobileNavPaths = [
   "/dashboard/calendar",
   "/dashboard/workouts",
   "/dashboard/habits",
-  "/dashboard/ideas",
+  "/dashboard/notes",
 ];
 
 const mobileNavItems: NavItem[] = mobileNavPaths.map(
@@ -211,7 +209,8 @@ function SidebarNavButton({
 }
 
 export default function Navigation() {
-  const pathname = usePathname();
+  const route = usePathname();
+  const pathname = ["/dashboard/overview", "/dashboard/buckets", "/dashboard/goals", "/dashboard/tasks", "/dashboard/breathing", "/dashboard/pomodoro", "/dashboard/ai-chat"].includes(route) ? "/dashboard/tools" : route;
   const router = useRouter();
   const { signOut } = useAuth();
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);

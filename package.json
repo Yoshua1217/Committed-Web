@@ -8,6 +8,7 @@
     "prebuild": "node scripts/copy-pdf-assets.mjs",
     "test": "node --test tests/*.test.mjs",
     "dev": "next dev",
+    "academics:start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts live --start",
     "academics:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts mock",
     "academics:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts live",
     "academics:offline": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts offline",

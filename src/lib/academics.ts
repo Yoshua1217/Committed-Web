@@ -28,6 +28,7 @@ export interface Group {
 export interface Material {
   id: string;
   title: string;
+  filename?: string;
   type: string;
   module: string;
   fileId: string | null;
@@ -38,7 +39,7 @@ export interface Material {
 
 export function indexLimit(material: Material) {
   if (!material.fileId || !material.updated || !material.size || material.size <= 0) return 0;
-  if (material.type === "PDF" && /\.pdf$/i.test(material.title)) return 6 * 1024 * 1024;
+  if (material.type === "PDF" && /\.pdf$/i.test(material.filename ?? material.title)) return 6 * 1024 * 1024;
   if (material.type === "Text" && /\.txt$/i.test(material.title)) return 256 * 1024;
   return 0;
 }
@@ -94,6 +95,7 @@ export interface Snapshot {
 
 export type LocalMode = "mock" | "live" | "offline";
 export const bridgePort = 47831;
+export const browserTestPort = 47832;
 export const staleAfter = 12 * 60 * 60 * 1000;
 export const retention = 30 * 24 * 60 * 60 * 1000;
 

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import WorkoutPreviewModal from "@/components/workout-preview-modal";
 import { subscribeToWorkouts, subscribeToCompletedWorkoutSessions, saveWorkout, deleteWorkout } from "@/lib/workouts-service";
-import { WORKOUT_CALENDAR_ID, workoutCalendarOccurrences } from "@/lib/workout-calendar";
+import { type WorkoutOccurrence, WORKOUT_CALENDAR_ID, workoutCalendarOccurrences } from "@/lib/workout-calendar";
 import { formatWorkoutTime, workoutTimeOn } from "@/lib/workout-schedule";
 import type { WorkoutDefinition, WorkoutSession } from "@/lib/types";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -51,9 +51,33 @@ type CalendarView = "week" | "day" | "month";
 type GoogleCalendar = SyncedGoogleCalendar;
 type GoogleCalendarEvent = SyncedGoogleCalendarEvent;
 
+function workoutAttributes(event: GoogleCalendarEvent) {
+  if (event.calendarId !== WORKOUT_CALENDAR_ID) return {};
+  const workout = event as WorkoutOccurrence;
+  const time = event.start?.dateTime
+    ? new Date(event.start.dateTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : "All day";
+  return {
+    "data-workout": workout.completed ? "complete" : "planned",
+    "aria-label": `${workout.completed ? "Completed workout" : "Workout"}, ${event.summary?.replace(/^✓ /, "")}, ${time}, about ${workout.estimatedMinutes} minutes`,
+  };
+}
+
 function CalendarItemTitle({ event, showTime = false }: { event: GoogleCalendarEvent; showTime?: boolean }) {
   const title = event.summary ?? "Untitled event";
-  if (event.calendarId === WORKOUT_CALENDAR_ID) return <span className="calendar-item-title"><svg className="calendar-task-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 8v8M3 10v4M18 8v8M21 10v4M6 12h12" /></svg><span className="calendar-item-title-text">{showTime && event.start?.dateTime ? `${new Date(event.start.dateTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · ` : ""}{title}</span></span>;
+  if (event.calendarId === WORKOUT_CALENDAR_ID) {
+    const workout = event as WorkoutOccurrence;
+    const time = showTime && event.start?.dateTime
+      ? new Date(event.start.dateTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : "";
+    return <span className="calendar-item-title">
+      <svg className="calendar-workout-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={workout.completed ? "m4 12 5 5L20 6" : "M2 10v4m4-9v14m12-14v14m4-9v4M6 12h12"} />
+      </svg>
+      <span className="calendar-item-title-text">{title.replace(/^✓ /, "")}</span>
+      <span className="calendar-workout-meta">{time || `${workout.estimatedMinutes}m`}</span>
+    </span>;
+  }
   if (event.calendarId !== "committed-tasks") return <>{title}</>;
   const completed = title.startsWith("✓ ");
   return <span className="calendar-item-title"><svg className="calendar-task-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" /><path d="m6 10 2.6 2.6L14 7" /></svg><span className="calendar-item-title-text">{completed ? title.slice(2) : title}</span></span>;
@@ -269,7 +293,6 @@ export default function CalendarPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [taskGoals, setTaskGoals] = useState<Goal[]>([]);
   const [taskBuckets, setTaskBuckets] = useState<Bucket[]>([]);
-  const [sidebarTab, setSidebarTab] = useState<"layers" | "unscheduled">("layers");
   const router = useRouter();
   const [showWorkouts, setShowWorkouts] = useState(true);
   const [workoutRoutines, setWorkoutRoutines] = useState<WorkoutDefinition[]>([]);
@@ -905,16 +928,11 @@ export default function CalendarPage() {
         <aside className={`calendar-sidebar${mobileSidebarOpen ? " is-open" : ""}`} role={mobileSidebarOpen ? "dialog" : undefined} aria-modal={mobileSidebarOpen || undefined} aria-label={mobileSidebarOpen ? "Calendars and settings" : undefined}>
           <div className="calendar-mobile-sidebar-header"><div><span className="material-symbols-rounded" aria-hidden="true">calendar_month</span><span><strong>Calendar</strong><small>Layers &amp; settings</small></span></div><button type="button" aria-label="Close calendars and settings" onClick={() => setMobileSidebarOpen(false)}><span className="material-symbols-rounded">close</span></button></div>
           <button className="calendar-create-button" onClick={() => openCreateEditor()}><span className="material-symbols-rounded">add</span>Create</button>
-          <div className="planning-tabs calendar-planning-tabs" role="tablist" aria-label="Calendar sidebar">
-            <button role="tab" aria-selected={sidebarTab === "layers"} onClick={() => setSidebarTab("layers")}>Calendars</button>
-            <button role="tab" aria-selected={sidebarTab === "unscheduled"} onClick={() => setSidebarTab("unscheduled")}>Unscheduled <span>{tasks.filter(isUnscheduledTask).length}</span></button>
-          </div>
           {taskSyncError && <p className="planning-error" role="alert">{taskSyncError}</p>}
-          {sidebarTab === "unscheduled" ? <CalendarTaskPlanner tasks={tasks} projects={projects} draggedTaskId={draggedTaskId} savingTaskId={savingDroppedTaskId} onTaskDrag={(task) => setDraggedTaskId(task?.id ?? null)} onEdit={(task) => { setEditingTask(task); setMobileSidebarOpen(false); }} onSchedule={(task) => { setSchedulingTask(task); setMobileSidebarOpen(false); }} /> : <>
+
           <MiniCalendar selectedDate={focusDate} onSelect={(date) => { setFocusDate(date); setMobileSidebarOpen(false); }} />
           <section className="calendar-layers">
             <p>My calendars</p>
-            <label className="calendar-layer"><input type="checkbox" checked={showTasks} onChange={(event) => { setShowTasks(event.target.checked); if (user) localStorage.setItem(`committed-task-layer:${user.uid}`, event.target.checked ? "visible" : "hidden"); }} style={{ accentColor: "#6e9fdb" }} />Tasks</label>
             <label className="calendar-layer"><input type="checkbox" checked={showWorkouts} onChange={(event) => { setShowWorkouts(event.target.checked); if (user) localStorage.setItem(`committed-workout-layer:${user.uid}`, event.target.checked ? "visible" : "hidden"); }} style={{ accentColor: "#659772" }} />Workouts</label>
             {showWorkouts && workoutLoading && <p role="status">Loading workouts…</p>}
             {showWorkouts && (workoutLoadError || workoutHistoryError) && <p role="alert" className="planning-error">{workoutLoadError ? "Workout schedules couldn’t load." : "Workout completion history couldn’t load."} <button type="button" onClick={() => setWorkoutRetry((value) => value + 1)}>Retry</button></p>}
@@ -926,6 +944,13 @@ export default function CalendarPage() {
                 {calendar.summary}{calendar.primary ? " (primary)" : ""}
               </label>)}
           </section>
+          <details className="calendar-options">
+            <summary>Tasks &amp; calendar settings</summary>
+            <label className="calendar-layer"><input type="checkbox" checked={showTasks} onChange={(event) => { setShowTasks(event.target.checked); if (user) localStorage.setItem(`committed-task-layer:${user.uid}`, event.target.checked ? "visible" : "hidden"); }} style={{ accentColor: "#6e9fdb" }} />Tasks</label>
+            {tasks.some(isUnscheduledTask) && <details>
+              <summary>Unscheduled tasks ({tasks.filter(isUnscheduledTask).length})</summary>
+              <CalendarTaskPlanner tasks={tasks} projects={projects} draggedTaskId={draggedTaskId} savingTaskId={savingDroppedTaskId} onTaskDrag={(task) => setDraggedTaskId(task?.id ?? null)} onEdit={(task) => { setEditingTask(task); setMobileSidebarOpen(false); }} onSchedule={(task) => { setSchedulingTask(task); setMobileSidebarOpen(false); }} />
+            </details>}
           {calendars.length > 0 && <section className="calendar-layers" style={{ marginTop: 22 }}>
             <p>App calendar mapping</p>
             <span className="calendar-empty-layers" style={{ display: "block", margin: "-3px 0 9px", fontSize: 11, lineHeight: 1.35 }}>Choose the imported calendar each app feature is associated with. These choices sync with your account.</span>
@@ -942,7 +967,7 @@ export default function CalendarPage() {
             </label>)}
           </section>}
           <p className="planning-muted" style={{ fontSize: 11, marginTop: 16 }}>Task blocks sync to the mapped Google calendar while this page is open. Connect Google and choose “Task schedules” to enable syncing.</p>
-          </>}
+          </details>
         </aside>
         <main className="calendar-main">
           {view === "month"
@@ -998,7 +1023,7 @@ function TimeGrid({ view, days, events, calendars, onSelectEvent, onCreateEvent,
   const hasAllDayEvents = maxAllDayEvents > 0;
   // Keep the header tall enough for readable all-day labels instead of letting
   // additional events overlap the timed grid below.
-  const allDayHeaderHeight = hasAllDayEvents ? 34 + maxAllDayEvents * 22 : 36;
+  const allDayHeaderHeight = hasAllDayEvents ? 34 + maxAllDayEvents * 24 : 36;
 
   useEffect(() => {
     const current = new Date();
@@ -1320,13 +1345,13 @@ function TimeGrid({ view, days, events, calendars, onSelectEvent, onCreateEvent,
   return <div className={`calendar-time-view ${view === "day" ? "day-view" : "week-view"}${daySwipeSettling ? " day-swipe-settling" : ""}`} onPointerDown={beginDaySwipe} onPointerMove={updateDaySwipe} onPointerUp={finishDaySwipe} onPointerCancel={cancelDaySwipe} style={{ transform: view === "day" ? `translateX(${daySwipeOffset}px)` : undefined }}>
     <div className="calendar-time-header" ref={headerRef} style={{ "--day-count": days.length, flexBasis: allDayHeaderHeight } as React.CSSProperties}>
       <div />
-      {days.map((day) => <div key={dateKey(day)} className={dateKey(day) === today ? "current-day" : ""} onClick={() => onCreateEvent({ start: new Date(`${dateKey(day)}T00:00:00`), end: new Date(`${addIsoDateDays(dateKey(day), 1)}T00:00:00`), allDay: true })} style={hasAllDayEvents ? { flexDirection: "column", gap: 0, padding: "3px 3px 2px", cursor: "pointer" } : { cursor: "pointer" }}>
+      {days.map((day) => <div key={dateKey(day)} className={dateKey(day) === today ? "current-day" : ""} onClick={() => onCreateEvent({ start: new Date(`${dateKey(day)}T00:00:00`), end: new Date(`${addIsoDateDays(dateKey(day), 1)}T00:00:00`), allDay: true })} style={hasAllDayEvents ? { flexDirection: "column", justifyContent: "flex-start", gap: 0, padding: "3px 3px 2px", cursor: "pointer" } : { cursor: "pointer" }}>
         <div style={hasAllDayEvents ? { display: "flex", alignItems: "center", gap: 6, height: 25 } : undefined}><span className="calendar-mobile-full-day-label">{fullDayHeader(day)}</span><span className="calendar-day-short-label">{day.toLocaleDateString(undefined, { weekday: "short" })}</span><strong>{day.getDate()}</strong></div>
         {events.filter((event) => allDayEventOccursOn(event, day)).map((event) => {
           const editable = isEventWritable(event, calendars.find((calendar) => calendar.id === event.calendarId));
           const isFirstDay = event.start?.date === dateKey(day);
           const isLastDay = addIsoDateDays(event.end?.date ?? addIsoDateDays(event.start!.date!, 1), -1) === dateKey(day);
-          return <button type="button" data-workout={event.calendarId === WORKOUT_CALENDAR_ID || undefined} className="calendar-all-day-header-event" key={`${event.calendarId}-${event.id}`} onPointerDown={(pointerEvent) => beginAllDayGesture(pointerEvent, event, "move")} onPointerMove={updateAllDayGesture} onPointerUp={finishAllDayGesture} onPointerCancel={() => { allDayGestureRef.current = null; }} onClick={(clickEvent) => { clickEvent.stopPropagation(); if (!suppressEventClickRef.current) onSelectEvent(event); }} style={{ background: event.calendarId === WORKOUT_CALENDAR_ID ? "#203329" : mutedCalendarColor(event.color), cursor: editable ? "grab" : "pointer", touchAction: editable ? "none" : undefined }} title={event.summary ?? "Untitled event"}>
+          return <button type="button" {...workoutAttributes(event)} className="calendar-all-day-header-event" key={`${event.calendarId}-${event.id}`} onPointerDown={(pointerEvent) => beginAllDayGesture(pointerEvent, event, "move")} onPointerMove={updateAllDayGesture} onPointerUp={finishAllDayGesture} onPointerCancel={() => { allDayGestureRef.current = null; }} onClick={(clickEvent) => { clickEvent.stopPropagation(); if (!suppressEventClickRef.current) onSelectEvent(event); }} style={{ background: event.calendarId === WORKOUT_CALENDAR_ID ? undefined : mutedCalendarColor(event.color), cursor: editable ? "grab" : "pointer", touchAction: editable ? "none" : undefined }} title={event.summary ?? "Untitled event"}>
             {editable && isFirstDay && <span className="calendar-all-day-resize start" onPointerDown={(pointerEvent) => beginAllDayGesture(pointerEvent, event, "start")} />}
             <span className="calendar-all-day-title"><CalendarItemTitle event={event} /></span>
             {editable && isLastDay && <span className="calendar-all-day-resize end" onPointerDown={(pointerEvent) => beginAllDayGesture(pointerEvent, event, "end")} />}
@@ -1361,7 +1386,7 @@ function TimeGrid({ view, days, events, calendars, onSelectEvent, onCreateEvent,
                 if (!segment) return null;
                 const isPast = hasEventPassed(event, now);
                 const editable = isEventWritable(event, calendars.find((calendar) => calendar.id === event.calendarId));
-                return <button type="button" data-workout={event.calendarId === WORKOUT_CALENDAR_ID || undefined} className={`google-calendar-event${editable ? " editable" : ""}${eventPreview?.key === `${event.calendarId}-${event.id}` ? " dragging" : ""}`} key={`${event.calendarId}-${event.id}-${dateKey(day)}`} onClick={() => { if (!suppressEventClickRef.current) onSelectEvent(event); }} onPointerDown={(pointerEvent) => beginEventGesture(pointerEvent, event, "move")} onPointerMove={updateEventGesture} onPointerUp={finishEventGesture} onPointerCancel={cancelEventGesture} style={{ top: segment.top, height: segment.height, background: event.calendarId === WORKOUT_CALENDAR_ID ? "#203329" : mutedCalendarColor(event.color), filter: isPast && event.calendarId !== WORKOUT_CALENDAR_ID ? "brightness(.72) saturate(.82)" : undefined, opacity: isPast && event.calendarId !== WORKOUT_CALENDAR_ID ? 0.82 : 1 }} title={event.summary ?? "Untitled event"}>
+                return <button type="button" {...workoutAttributes(event)} className={`google-calendar-event${editable ? " editable" : ""}${eventPreview?.key === `${event.calendarId}-${event.id}` ? " dragging" : ""}`} key={`${event.calendarId}-${event.id}-${dateKey(day)}`} onClick={() => { if (!suppressEventClickRef.current) onSelectEvent(event); }} onPointerDown={(pointerEvent) => beginEventGesture(pointerEvent, event, "move")} onPointerMove={updateEventGesture} onPointerUp={finishEventGesture} onPointerCancel={cancelEventGesture} style={{ top: segment.top, height: segment.height, background: event.calendarId === WORKOUT_CALENDAR_ID ? undefined : mutedCalendarColor(event.color), filter: isPast && event.calendarId !== WORKOUT_CALENDAR_ID ? "brightness(.72) saturate(.82)" : undefined, opacity: isPast && event.calendarId !== WORKOUT_CALENDAR_ID ? 0.82 : 1 }} title={event.summary ?? "Untitled event"}>
                   {editable && segment.beginsHere && <span className="calendar-resize-handle top" onPointerDown={(pointerEvent) => beginEventGesture(pointerEvent, event, "start")} />}
                   <strong><CalendarItemTitle event={event} /></strong>
                   {segment.height >= 48 && <span className="calendar-event-time">{eventTimeRange({ ...event, start: { ...event.start, dateTime: segment.start.toISOString() }, end: { ...event.end, dateTime: segment.end.toISOString() } })}</span>}
@@ -1463,7 +1488,7 @@ function MonthView({ focusDate, events, calendars, onSelectEvent, onCreateEvent,
           {draggedTask && taskHover?.id === draggedTask.id && taskHover.day === key && <div className="calendar-month-task-preview"><strong>{draggedTask.title}</strong><span>Drop to choose time</span></div>}
           {events.filter((event) => event.start && (event.start.date ? allDayEventOccursOn(event, day) : event.calendarId === WORKOUT_CALENDAR_ID ? new Date(event.start.dateTime!) < addDays(day, 1) && new Date(event.end!.dateTime!) > day : dateKey(new Date(event.start.dateTime!)) === key)).slice(0, 3).map((event) => {
             const editable = isEventWritable(event, calendars.find((calendar) => calendar.id === event.calendarId));
-return <button type="button" draggable={editable} data-workout={event.calendarId === WORKOUT_CALENDAR_ID || undefined} className="google-calendar-month-event" key={`${event.calendarId}-${event.id}`} onClick={(clickEvent) => { clickEvent.stopPropagation(); onSelectEvent(event); }} onDragStart={(dragEvent) => { dragEvent.stopPropagation(); setDraggedEvent({ event, sourceDay: day }); }} onDragEnd={() => setDraggedEvent(null)} style={{ width: "100%", borderTop: 0, borderRight: 0, borderBottom: 0, borderLeftColor: event.color ?? "#4285f4", background: "transparent", cursor: editable ? "grab" : "pointer", textAlign: "left" }}><CalendarItemTitle event={event} showTime /></button>;
+return <button type="button" draggable={editable} {...workoutAttributes(event)} className="google-calendar-month-event" key={`${event.calendarId}-${event.id}`} onClick={(clickEvent) => { clickEvent.stopPropagation(); onSelectEvent(event); }} onDragStart={(dragEvent) => { dragEvent.stopPropagation(); setDraggedEvent({ event, sourceDay: day }); }} onDragEnd={() => setDraggedEvent(null)} style={{ width: "100%", borderTop: 0, borderRight: 0, borderBottom: 0, borderLeftColor: event.color ?? "#4285f4", background: event.calendarId === WORKOUT_CALENDAR_ID ? undefined : "transparent", cursor: editable ? "grab" : "pointer", textAlign: "left" }}><CalendarItemTitle event={event} showTime /></button>;
           })}
         </div>;
       })}

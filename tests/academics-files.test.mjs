@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { canvasHttp } from "../scripts/academics/http.mts";
 import { canvasSource } from "../scripts/academics/reader.mts";
-import { extractText } from "../scripts/academics/extract.mts";
+import { extractText, pdfPages } from "../scripts/academics/extract.mts";
+import { PDFDocument } from "pdf-lib";
 import { mockCanvas } from "../scripts/academics/mock.mts";
 import { reconcile } from "../scripts/academics/cache.mts";
 
@@ -11,6 +12,47 @@ const token = randomUUID();
 const base = "https://canvas.ualberta.ca";
 const link = base + "/files/1/download?download_frd=1";
 const mime = "text/plain";
+
+test("Notes only accepts complete, readable PDFs within page and geometry bounds", async () => {
+  await assert.rejects(pdfPages(Buffer.from("<html>login</html>%%EOF")), { code: "file" });
+  await assert.rejects(pdfPages(Buffer.from("%PDF-1.5 truncated")), { code: "pdf" });
+  await assert.rejects(pdfPages(Buffer.from("%PDF-1.5\nbroken\n%%EOF")), { code: "pdf" });
+  const long = await PDFDocument.create();
+  for (let i = 0; i < 201; i++) long.addPage([612, 792]);
+  await assert.rejects(pdfPages(Buffer.from(await long.save())), { code: "pdf" });
+  const huge = await PDFDocument.create();
+  huge.addPage([10000, 10000]);
+  await assert.rejects(pdfPages(Buffer.from(await huge.save())), { code: "pdf" });
+});
+
+test("Notes revalidates enrollment, mime, file name, size, version and availability before retaining a PDF", async () => {
+  const mock = mockCanvas();
+  const api = canvasSource(token, mock);
+  const file = (await api.sync("9901")).courses[0].materials[0];
+  await assert.rejects(api.pdf("9901", "102", file), { code: "access" });
+  await assert.rejects(api.pdf("9901", "101", { ...file, type: "Text" }), { code: "file" });
+  await assert.rejects(api.pdf("9901", "101", { ...file, size: 6 * 1024 * 1024 + 1 }), { code: "file" });
+  await assert.rejects(api.pdf("9901", "101", { ...file, filename: "Different.pdf" }), { code: "changed" });
+  for (const [fields, code] of [
+    [{ hidden_for_user: true }, "access"], [{ course_id: "102" }, "access"], [{ locked: true }, "access"],
+    [{ size: 1 }, "changed"], [{ "content-type": "text/html" }, "changed"], [{ updated_at: "2020-01-01T00:00:00Z" }, "changed"],
+    [{ url: "https://other.invalid/files/51/download" }, "file"],
+  ]) {
+    let downloads = 0;
+    const source = canvasSource(token, async (url, options) => {
+      if (url.pathname.endsWith("/download")) downloads++;
+      const result = await mock(url, options);
+      return url.pathname.endsWith("/files/51") ? Response.json({ ...await result.json(), ...fields }) : result;
+    });
+    await assert.rejects(source.pdf("9901", "101", file), { code });
+    assert.equal(downloads, 0);
+  }
+  for (const status of [302, 403, 404, 410]) {
+    const source = canvasSource(token, (url, options) => url.pathname.endsWith("/download")
+      ? Promise.resolve(new Response("expired", { status })) : mock(url, options));
+    await assert.rejects(source.pdf("9901", "101", file), { code: "file" });
+  }
+});
 
 test("file downloads have no bearer or cookies, allow only a matching same-host file and refuse redirects", async () => {
   const requests = [];

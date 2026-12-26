@@ -9,7 +9,7 @@ import { useLayoutEffect, useEffect, useRef, useImperativeHandle, forwardRef, us
 import { TbZoomIn, TbZoomOut } from "react-icons/tb";
 import { Capacitor } from "@capacitor/core";
 import { constrainInkView, fitInkView, inkRasterSize, inkRasterRegion, inkRegionCovers } from "@/lib/ink-viewport";
-import { InkObject, Paper, Pen, Point, penAtZoom, eraseObjects, enhancePoints, fountainPool, fountainWidths, smoothFountainWidth, spreadFountainPool, withinInkHold, lassoObjects, objectBounds, recognizeHeldShape, shapePoints, transformObjects, uid } from "@/lib/ink-model";
+import { InkObject, Paper, Pen, Point, eraseObjects, enhancePoints, fountainPool, fountainWidths, smoothFountainWidth, spreadFountainPool, withinInkHold, lassoObjects, objectBounds, recognizeHeldShape, shapePoints, transformObjects, uid } from "@/lib/ink-model";
 import { drawObject, drawObjects, drawPaper, drawSegment, loadInkImage } from "@/lib/ink-renderer";
 import { snapPdfHighlight, type PdfTextLine } from "@/lib/pdf-highlight";
 import { nativePenButtonHeld, penEraserHeld, penInContact } from "@/lib/ink-pointer";
@@ -28,6 +28,8 @@ type Props = {
   continuous?: boolean;
   initialScale?: number;
   pdfLines?: PdfTextLine[];
+  onDragBoard?: (dx: number) => void;
+  onTurnBoard?: (direction: -1 | 0 | 1) => void;
   buttonEraser?: "eraser" | "whiteboard-eraser";
 };
 
@@ -113,13 +115,16 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
     const resizeVisibleInk = () => {
       resolutionFrame = null;
       if (!isMounted() || gestureActive.current || !pageRef.current) return;
-      const bounds = viewport.getBoundingClientRect(), scrollBounds = scroll?.getBoundingClientRect();
+      // Prepaint adjacent sheets at the focused sheet's crop, so a drag never
+      // exposes a stale raster from an earlier zoom level.
+      const focused = latest.current.onTurnBoard && scroll?.querySelector<HTMLElement>("[data-side='0'] .ink-viewport");
+      const bounds = (focused || viewport).getBoundingClientRect(), scrollBounds = scroll?.getBoundingClientRect();
       const clip = {
         left: Math.max(0, bounds.left, scrollBounds?.left ?? 0), top: Math.max(0, bounds.top, scrollBounds?.top ?? 0),
         right: Math.min(window.innerWidth, bounds.right, scrollBounds?.right ?? window.innerWidth), bottom: Math.min(window.innerHeight, bounds.bottom, scrollBounds?.bottom ?? window.innerHeight),
       };
       if (clip.right <= clip.left || clip.bottom <= clip.top) return;
-      const pageBounds = pageRef.current.getBoundingClientRect(), scale = view.current.scale, dpr = window.devicePixelRatio || 1;
+      const pageBounds = ((focused && focused.querySelector<HTMLElement>(".ink-page")) || pageRef.current).getBoundingClientRect(), scale = view.current.scale, dpr = window.devicePixelRatio || 1;
       if (region && regionScale === scale && regionDpr === dpr && inkRegionCovers(region, latest.current.paper, scale, pageBounds, clip)) return;
       const next = inkRasterRegion(latest.current.paper, scale, dpr, pageBounds, clip);
       if (!next || (region && Object.keys(next).every(key => next[key as keyof typeof next] === region![key as keyof typeof next]))) return;
@@ -200,7 +205,11 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
     let lastPenEvent: PointerEvent | null = null;
     let lastPenInputTime = -Infinity, lastStrokeSampleTime = -Infinity;
     let lastStrokeSamples: PointerEvent[] = [];
-    const pointerTool = (e: PointerEvent): InkTool => penEraserHeld(e, e.pointerType === "pen" ? nativePenButtonHeld() : null) ? latest.current.buttonEraser ?? "eraser" : latest.current.tool;
+    const pointerTool = (e: PointerEvent): InkTool => {
+      const { tool, buttonEraser = "eraser" } = latest.current;
+      if (e.pointerType !== "pen" || tool === buttonEraser) return tool;
+      return penEraserHeld(e, nativePenButtonHeld()) ? buttonEraser : tool;
+    };
     let rect = viewport.getBoundingClientRect(), lastPenTime = -Infinity, held = false, heldKind = "line";
     let holdAnchor: Point | null = null, holdSince = 0, holdAttempted = false;
     const touches = new Map<number, { x: number; y: number }>();
@@ -244,11 +253,40 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
     };
     repaint.current = (force = false) => { if (force) paintedWidth = 0; if (!gestureActive.current) paint(); };
     const position = (e: PointerEvent): Point => ({ x: Math.max(0, Math.min(latest.current.paper.width, (e.clientX - rect.left - view.current.x) / view.current.scale)), y: Math.max(0, Math.min(latest.current.paper.height, (e.clientY - rect.top - view.current.y) / view.current.scale)), p: e.pointerType === "pen" ? e.pressure || .5 : .5, t: e.timeStamp });
+    // Process every swept segment, but redraw at most once per display frame.
+    let eraseFrame: number | null = null;
+    const eraseTo = (from: Point, to: Point) => {
+      const board = gestureTool === "whiteboard-eraser";
+      const options = latest.current;
+      const next = eraseObjects(working, from, to, board ? 35 / view.current.scale : options.eraserSize / 2, board || options.partialEraser);
+      if (next === working) return;
+      working = next;
+      if (eraseFrame === null) eraseFrame = requestAnimationFrame(() => {
+        eraseFrame = null;
+        if (erasing) paint(working);
+      });
+    };
+    const flushErase = () => {
+      if (eraseFrame === null) return;
+      cancelAnimationFrame(eraseFrame);
+      eraseFrame = null;
+      paint(working);
+    };
+    let boardSwipe: { id: number; x: number; y: number; atLeft: boolean; atRight: boolean; dragging: boolean } | null = null;
     const navStart = () => { const [a, b] = [...touches.values()]; if (!a) { navigation = null; return; } navigation = { x: b ? (a.x + b.x) / 2 : a.x, y: b ? (a.y + b.y) / 2 : a.y, distance: b ? Math.hypot(a.x - b.x, a.y - b.y) : 0, view: { ...view.current } }; };
     const end = (e: PointerEvent, atPointer = true) => {
       if (e.pointerType === "pen") lastPenInputTime = Math.max(lastPenInputTime, e.timeStamp);
       if (atPointer && e.pointerType === "pen") lastPenEvent = null;
       if (touches.delete(e.pointerId)) {
+        const swipe = boardSwipe;
+        boardSwipe = null;
+        if (swipe?.dragging) {
+          const dx = swipe.x - e.clientX;
+          const commit = swipe.id === e.pointerId && e.type === "pointerup" && !touches.size
+            && Math.abs(dx) >= 96 && Math.abs(dx) > Math.abs(swipe.y - e.clientY) * 2
+            && (dx > 0 ? swipe.atRight : swipe.atLeft);
+          latest.current.onTurnBoard?.(commit ? (dx > 0 ? 1 : -1) : 0);
+        }
         if (e.pointerType === "pen") { lastPenTime = performance.now(); pointerIsPen = false; }
         navStart(); setZoomLabel(Math.round(view.current.scale * 100)); return;
       }
@@ -282,7 +320,10 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         publish(working); options.onSelect([]);
       } else if (polygon.length >= 3) {
         const result = lassoObjects(objectsNow(), polygon); publish(result.objects); options.onSelect(result.selected); paint(result.objects, result.selected);
-      } else if (moving || erasing) { publish(working); }
+      } else if (moving || erasing) {
+        if (erasing) flushErase();
+        if (working !== initial) publish(working);
+      }
       active = null; stroke = null; polygon = []; moving = false; resizing = false; erasing = false; start = null; gestureActive.current = false; clear();
       refreshResolution.current();
       if (pointerIsPen) lastPenTime = performance.now(); pointerIsPen = false;
@@ -313,22 +354,23 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         clear(); drawObject(liveCtx, { ...stroke, opacity: 1 });
       }
     };
-    const updateCursor = (e: PointerEvent) => {
+    const updateCursor = (e: PointerEvent, tool = pointerTool(e)) => {
       const cursor = cursorRef.current;
       if (!cursor || e.pointerType === "touch") return;
       const options = latest.current;
-      const tool = pointerTool(e);
+
       const eraser = tool === "whiteboard-eraser" || tool === "eraser";
       if ((active !== null && !eraser) || (e.pointerType !== "pen" && !eraser)) { cursor.style.display = "none"; return; }
-      const size = tool === "whiteboard-eraser" ? 70 : Math.max(3, eraser ? options.eraserSize * view.current.scale : options.pen.width);
-      const bounds = viewport.getBoundingClientRect();
+      const size = tool === "whiteboard-eraser" ? 70 : Math.max(3, (eraser ? options.eraserSize : options.pen.width) * view.current.scale);
+      const bounds = active === e.pointerId ? rect : viewport.getBoundingClientRect();
       cursor.style.display = "block";
       cursor.style.width = `${size}px`; cursor.style.height = `${size}px`;
       cursor.style.transform = `translate(${e.clientX - bounds.left - size / 2}px, ${e.clientY - bounds.top - size / 2}px)`;
     };
     const down = (e: PointerEvent, objects = objectsNow()) => {
       if ((e.target as HTMLElement).closest(".ink-zoom-controls")) return;
-      if (pointerTool(e) === "select") {
+      const inputTool = pointerTool(e);
+      if (inputTool === "select") {
         const target = e.target as HTMLElement, check = target.closest<HTMLElement>("[data-canvas-check]"), parent = check?.closest("[data-object-id]");
         if (check && parent) {
           const object=objects.find(o=>o.id===parent.getAttribute("data-object-id"));
@@ -339,10 +381,10 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
       }
       if (e.pointerType === "pen") lastPenEvent = e;
       if (e.pointerType === "pen") lastPenInputTime = Math.max(lastPenInputTime, e.timeStamp);
-      if (e.pointerType === "pen" && !penInContact(e)) { updateCursor(e); return; }
+      if (e.pointerType === "pen" && !penInContact(e)) { updateCursor(e, inputTool); return; }
       setZoomOpen(false);
       if (e.button !== 0 && e.pointerType !== "pen") return;
-      const options = { ...latest.current, tool: pointerTool(e) }; rect = viewport.getBoundingClientRect();
+      const options = { ...latest.current, tool: inputTool }; rect = viewport.getBoundingClientRect();
       refreshResolution.current(true);
       viewport.closest<HTMLElement>(".ink-page-editor")?.focus({ preventScroll: true });
       if (e.pointerType === "touch" && (pointerIsPen || performance.now() - lastPenTime < 350 || e.width > 55 || e.height > 55)) return;
@@ -353,6 +395,14 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
       }
       if (e.pointerType === "touch" && (options.tool === "pan" || options.touch !== "draw" || touches.size > 0)) {
         if (pointerIsPen || performance.now() - lastPenTime < 350 || e.width > 55 || e.height > 55) return;
+        const scroll = options.onTurnBoard && touches.size === 0 && (options.touch !== "ignore" || options.tool === "pan")
+          ? viewport.closest<HTMLElement>(".ink-pdf-scroll") : null;
+        if (boardSwipe?.dragging) options.onTurnBoard?.(0);
+        // Only a fresh gesture at a board boundary can turn the page.
+        const atLeft = !!scroll && scroll.scrollLeft <= 1;
+        const atRight = !!scroll && scroll.scrollLeft >= scroll.scrollWidth - scroll.clientWidth - 1;
+        boardSwipe = atLeft || atRight ? { id: e.pointerId, x: e.clientX, y: e.clientY,
+          atLeft, atRight, dragging: false } : null;
         if (options.tool !== "pan" && options.touch === "ignore" && touches.size === 0) { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); viewport.setPointerCapture(e.pointerId); return; }
         e.preventDefault(); touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); viewport.setPointerCapture(e.pointerId); navStart(); return;
       }
@@ -361,8 +411,8 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
       if (options.tool !== "pan" && (rawX < 0 || rawY < 0 || rawX > options.paper.width || rawY > options.paper.height)) return;
       e.preventDefault(); viewport.setPointerCapture(e.pointerId); active = e.pointerId; gestureActive.current = true; pointerIsPen = e.pointerType === "pen";
       gestureTool = options.tool;
-      updateCursor(e);
-      if (pointerIsPen) { touches.clear(); navigation = null; lastPenTime = performance.now(); }
+      updateCursor(e, inputTool);
+      if (pointerIsPen) { if (boardSwipe?.dragging) options.onTurnBoard?.(0); boardSwipe = null; touches.clear(); navigation = null; lastPenTime = performance.now(); }
       holdAnchor = null; held = false; rotating = false; start = position(e); previous = start; working = objects; initial = working;
       if (options.study) { const cover = [...working].reverse().find(o => o.kind === "cover" && start!.x >= (o.x ?? 0) && start!.x <= (o.x ?? 0) + (o.w ?? 0) && start!.y >= (o.y ?? 0) && start!.y <= (o.y ?? 0) + (o.h ?? 0)); if (cover) { if (revealed.has(cover.id)) revealed.delete(cover.id); else revealed.add(cover.id); paint(); } return; }
       if (["shape", "select", "connector"].includes(options.tool)) {
@@ -396,9 +446,7 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         erasing = true;
         // The board eraser is a separate, fixed 70-screen-pixel partial tool.
         // Zoom changes its document radius, never its apparent size or the saved regular eraser settings.
-        const boardEraser = options.tool === "whiteboard-eraser";
-        working = eraseObjects(working, start, start, boardEraser ? 35 / view.current.scale : options.eraserSize / 2, boardEraser || options.partialEraser);
-        paint(working); return;
+        eraseTo(start, start); return;
       }
       if (options.tool === "lasso") {
         movingIds = [...options.selected];
@@ -408,7 +456,8 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         else { polygon = [start]; options.onSelect([]); }
         return;
       }
-      const pen = penAtZoom(options.pen, view.current.scale);
+      // Preset widths are document units. Only the viewport scales them.
+      const pen = options.pen;
       const widths = fountainWidths(pen);
       if (pen.style === "fountain") start.pool = widths.min / pen.width;
       stroke = { id: uid(), kind: "stroke", points: [start], color: pen.color, width: pen.width, ...(pen.style === "fountain" ? { minWidth: widths.min, maxWidth: widths.max } : {}), opacity: pen.opacity, style: pen.style, pressure: pen.pressure, order: Date.now() };
@@ -424,16 +473,21 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         if (e.timeStamp < lastPenInputTime) return;
         lastPenInputTime = e.timeStamp;
       }
-      if (e.pointerType === "pen") lastPenEvent = e;
+      if (e.pointerType === "pen") {
+        lastPenEvent = e;
+        // A palm can land before the tip. Reject it during nearby pen hover too.
+        lastPenTime = performance.now();
+      }
       // Keep the eraser footprint visible through contact, including native raw
       // pen updates; regular pen cursors still disappear while writing.
-      updateCursor(e);
+      const inputTool = pointerTool(e);
+      updateCursor(e, inputTool);
       // Chorded pen buttons change on move/rawupdate, including tip lift while
       // the barrel button remains held. Split gestures at the last sampled
       // point so changing tools never draws or erases a connecting segment.
       if (e.pointerType === "pen") {
         const interacting = active === e.pointerId || touches.has(e.pointerId);
-        if (interacting && (!penInContact(e) || pointerTool(e) !== gestureTool)) {
+        if (interacting && (!penInContact(e) || inputTool !== gestureTool)) {
           end(e, false);
           if (penInContact(e)) down(e, working);
           return;
@@ -450,8 +504,24 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
         if (latest.current.continuous && touches.size === 1) {
           const scroll = viewport.closest<HTMLElement>(".ink-pdf-scroll");
           if (scroll) {
-            scroll.scrollLeft += previousTouch.x - e.clientX;
-            scroll.scrollTop += previousTouch.y - e.clientY;
+            const swipe = boardSwipe;
+            if (swipe) {
+              const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+              const outward = dx < 0 ? swipe.atRight : swipe.atLeft;
+              if (!swipe.dragging && Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+              if (swipe.dragging || (outward && Math.abs(dx) > Math.abs(dy) * 2)) {
+                swipe.dragging = true;
+                latest.current.onDragBoard?.(outward ? dx : 0);
+                return;
+              }
+              // Once panning, stay in pan mode until the finger lifts.
+              boardSwipe = null;
+              scroll.scrollLeft -= dx;
+              scroll.scrollTop -= dy;
+            } else {
+              scroll.scrollLeft += previousTouch.x - e.clientX;
+              scroll.scrollTop += previousTouch.y - e.clientY;
+            }
           }
           return;
         }
@@ -472,9 +542,7 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
       e.preventDefault(); const options = { ...latest.current, tool: gestureTool }, p = position(e);
       if (diagram) { working = diagram.move(p, view.current.scale, e.shiftKey, e.altKey); paint(working, diagram.selected); return; }
       if (erasing) {
-        const boardEraser = options.tool === "whiteboard-eraser";
-        working = eraseObjects(working, previous!, p, boardEraser ? 35 / view.current.scale : options.eraserSize / 2, boardEraser || options.partialEraser);
-        previous = p; paint(working); return;
+        eraseTo(previous!, p); previous = p; return;
       }
       if (moving) {
         const picked = initial.filter(o => movingIds.includes(o.id) && !o.board?.locked), bounds = objectBounds(picked); if (!bounds) return;
@@ -521,11 +589,11 @@ const InkCanvas = forwardRef<InkCanvasApi, Props>(function InkCanvas(props, apiR
     if (rawInput) viewport.addEventListener("pointerrawupdate", rawMove);
     viewport.addEventListener("pointerdown", down); viewport.addEventListener("pointermove", move); viewport.addEventListener("pointerup", end); viewport.addEventListener("pointercancel", end); viewport.addEventListener("lostpointercapture", end); viewport.addEventListener("wheel", wheel, { passive: false });
     paint();
-    return () => { clearInterval(holdTimer); window.removeEventListener("committed-pen-button", nativeButtonChange); viewport.removeEventListener("pointerleave", leave); viewport.removeEventListener("pointerrawupdate", rawMove); viewport.removeEventListener("pointerdown", down); viewport.removeEventListener("pointermove", move); viewport.removeEventListener("pointerup", end); viewport.removeEventListener("pointercancel", end); viewport.removeEventListener("lostpointercapture", end); viewport.removeEventListener("wheel", wheel); };
+    return () => { if (eraseFrame !== null) cancelAnimationFrame(eraseFrame); clearInterval(holdTimer); window.removeEventListener("committed-pen-button", nativeButtonChange); viewport.removeEventListener("pointerleave", leave); viewport.removeEventListener("pointerrawupdate", rawMove); viewport.removeEventListener("pointerdown", down); viewport.removeEventListener("pointermove", move); viewport.removeEventListener("pointerup", end); viewport.removeEventListener("pointercancel", end); viewport.removeEventListener("lostpointercapture", end); viewport.removeEventListener("wheel", wheel); };
     // Native handlers read current values through latest; never rebind mid-stroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { repaint.current(); let disposed = false; Promise.all(props.objects.filter(o => o.url).map(o => loadInkImage(o.url!).catch(() => null))).then(() => { if (!disposed) repaint.current(); }); return () => { disposed = true; }; }, [props.objects, props.selected, props.highlightBelow, props.study]);
+  useEffect(() => { repaint.current(); const images = props.objects.filter(o => o.url); if (!images.length) return; let disposed = false; Promise.all(images.map(o => loadInkImage(o.url!).catch(() => null))).then(() => { if (!disposed) repaint.current(); }); return () => { disposed = true; }; }, [props.objects, props.selected, props.highlightBelow, props.study]);
 
   // Browser panning applies to pens too; keep it disabled before contact and
   // route finger navigation through pointer handlers so palms cannot scroll ink.

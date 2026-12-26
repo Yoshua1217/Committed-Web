@@ -4,6 +4,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import Navigation from "@/components/navigation";
+import { localSetupMode } from "@/lib/academics-setup";
 
 export default function DashboardLayout({
   children,
@@ -15,7 +16,8 @@ export default function DashboardLayout({
 
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/");
+      const mode = window.location.pathname === "/dashboard/academics" && localSetupMode();
+      router.replace(mode ? "/?canvasSetup=" + mode : "/");
     }
   }, [user, loading, router]);
 

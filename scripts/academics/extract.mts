@@ -3,20 +3,20 @@ import { LocalError } from "./http.mts";
 
 type Extracted = { text: string; truncated: boolean };
 
-async function extractPdf(bytes: Buffer): Promise<Extracted> {
-  if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") throw new LocalError("file");
+async function inspectPdf(bytes: Buffer, mode: "text" | "pages"): Promise<Extracted & { pages: number }> {
+  if (bytes.length > 6 * 1024 * 1024 || !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new LocalError("file");
   const worker = new Worker(new URL("./pdf-text.mjs", import.meta.url), {
-    workerData: bytes, env: {}, execArgv: [], stdout: true, stderr: true,
+    workerData: { bytes, mode }, env: {}, execArgv: [], stdout: true, stderr: true,
     resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
   });
   worker.stdout.resume();
   worker.stderr.resume();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<Extracted>((resolve, reject) => {
-      const fail = () => reject(new LocalError("extraction"));
+    return await new Promise<Extracted & { pages: number }>((resolve, reject) => {
+      const fail = () => reject(new LocalError(mode === "text" ? "extraction" : "pdf"));
       timer = setTimeout(fail, 12_000);
-      worker.once("message", result => result?.text ? resolve(result) : fail());
+      worker.once("message", result => (mode === "text" ? result?.text : result?.pages) ? resolve(result) : fail());
       worker.once("error", fail);
       worker.once("exit", fail);
     });
@@ -26,8 +26,13 @@ async function extractPdf(bytes: Buffer): Promise<Extracted> {
   }
 }
 
+export async function pdfPages(bytes: Buffer) {
+  if (!bytes.subarray(-2048).includes("%%EOF")) throw new LocalError("pdf");
+  return (await inspectPdf(bytes, "pages")).pages;
+}
+
 export async function extractText(bytes: Buffer, mime: string): Promise<Extracted> {
-  if (mime === "application/pdf" && bytes.length <= 6 * 1024 * 1024) return extractPdf(bytes);
+  if (mime === "application/pdf" && bytes.length <= 6 * 1024 * 1024) return inspectPdf(bytes, "text");
   if (mime !== "text/plain" || bytes.length > 256 * 1024 || bytes.includes(0)) throw new LocalError("file");
   try {
     const value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);

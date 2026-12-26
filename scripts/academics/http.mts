@@ -8,7 +8,8 @@ const maxPages = 40;
 const retryable = new Set([429, 500, 502, 503, 504]);
 const paths = /^\/api\/v1\/(?:users\/self\/(?:profile|enrollments)|courses|announcements|calendar_events|courses\/[1-9]\d{0,19}\/(?:assignment_groups|assignments|files(?:\/[1-9]\d{0,19})?|modules(?:\/[1-9]\d{0,19}\/items)?))$/;
 
-export type Failure = "offline" | "auth" | "access" | "limited" | "invalid" | "unsafe" | "bounds" | "cache" | "busy" | "pair" | "expired" | "mismatch" | "file" | "extraction" | "changed" | "mode";
+export type Failure = "offline" | "auth" | "access" | "limited" | "invalid" | "unsafe" | "bounds" | "cache" | "busy" | "pair" | "expired" | "mismatch" | "file" | "extraction" | "changed" | "mode"
+  | "pdf" | "uncached" | "quota" | "conflict" | "annotation";
 export class LocalError extends Error {
   readonly code: Failure;
   constructor(code: Failure) {

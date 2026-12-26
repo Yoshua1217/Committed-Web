@@ -2,6 +2,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { bridgePort, retention, type LocalMode, type Snapshot } from "../../src/lib/academics.ts";
 import { validatePlan } from "../../src/lib/academics-grading.ts";
+import { annotationLimit } from "../../src/lib/academics-pdf.ts";
+import { noteRoutes, privateNotebook } from "./notebook.mts";
 import { clearCache, loadCache, reconcile, saveCache, type Storage } from "./cache.mts";
 import { LocalError, row, type JsonRow } from "./http.mts";
 import { query } from "./queries.mts";
@@ -24,7 +26,9 @@ async function body(req: IncomingMessage): Promise<JsonRow> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > (req.url === "/grading" ? 512 * 1024 : 1024)) throw new LocalError("invalid");
+    if (req.url === "/notes/save") {
+      if (size > annotationLimit + 512) throw new LocalError("annotation");
+    } else if (size > (req.url === "/grading" ? 512 * 1024 : 1024)) throw new LocalError("invalid");
     chunks.push(chunk);
   }
   try {
@@ -51,6 +55,11 @@ export async function startBridge(
   let busy = false;
   let lastSync = 0;
   let lastFile = 0;
+  const notes = privateNotebook(db);
+  function beforeDownload() {
+    if (mode === "live" && Date.now() - lastFile < 5000) throw new LocalError("limited");
+    lastFile = Date.now();
+  }
 
   const server = createServer({ requestTimeout: 5000, headersTimeout: 5000, maxHeaderSize: 4096 }, async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
@@ -64,7 +73,7 @@ export async function startBridge(
     };
     const from = req.headers.origin;
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== "127.0.0.1:" + req.socket.localPort ||
-        !from || !origins.has(from) || !["/pair", "/sync", "/snapshot", "/read", "/index", "/forget", "/grading", "/clear", "/disconnect"].includes(req.url ?? "")) {
+        !from || !origins.has(from) || !["/pair", "/sync", "/snapshot", "/read", "/index", "/forget", "/grading", "/clear", "/disconnect", ...noteRoutes].includes(req.url ?? "")) {
       return send(403, { error: "access" });
     }
     res.setHeader("Access-Control-Allow-Origin", from);
@@ -113,7 +122,11 @@ export async function startBridge(
         snapshot = null;
       } else {
         if (snapshot && Date.now() - Date.parse(snapshot.syncedAt) >= retention) snapshot = null;
-        if (req.url === "/sync") {
+        if (req.url && noteRoutes.includes(req.url)) {
+          const result = await notes(req.url, input, { account: profile, owner, snapshot, source, beforeDownload });
+          expires = Date.now() + idleLifetime;
+          return send(200, result);
+        } else if (req.url === "/sync") {
           if (!source) throw new LocalError("offline");
           if (mode === "live" && Date.now() - lastSync < 30_000) throw new LocalError("limited");
           lastSync = Date.now();
@@ -129,11 +142,10 @@ export async function startBridge(
           if (!course || !file?.fileId) throw new LocalError("access");
           if (req.url === "/index") {
             if (!source || file.indexed) throw new LocalError("invalid");
-            if (mode === "live" && Date.now() - lastFile < 5000) throw new LocalError("limited");
             if (next.courses.reduce((count, c) => count + c.materials.filter(m => m.indexed).length, 0) >= 25) {
               throw new LocalError("bounds");
             }
-            lastFile = Date.now();
+            beforeDownload();
             file.indexed = await source.index(owner, course.id, file);
           } else {
             if (input.confirm !== "forget-local-text") throw new LocalError("invalid");

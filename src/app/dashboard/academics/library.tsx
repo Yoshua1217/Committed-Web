@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { TbBook2, TbChevronRight, TbFileDescription, TbFileSpreadsheet, TbFileTypePdf, TbMail, TbMailOpened, TbPresentation } from "react-icons/tb";
-import { CourseLabel, Empty, Section, day, fileSize, when, type Detail, type View } from "./ui";
+import { CourseLabel, Empty, OpenPdf, Section, day, fileSize, when, type Detail, type View } from "./ui";
 import s from "./academics.module.css";
 
 export function Notices({ view, limit, unread = false }: { view: View; limit?: number; unread?: boolean }) {
@@ -52,6 +52,10 @@ export function Materials({ view }: { view: View }) {
         <option value="">All types</option>{kinds.map(type => <option key={type}>{type}</option>)}
       </select>
     </div>
+    <p className={s.meta} role="status">{view.model.pending === "openPdf" ? "Opening your PDF in Notes…"
+      : view.model.mode === "demo" ? "Try a sample PDF in Notes. Your annotations last until you reload this tab."
+      : view.model.mode === "mock" ? "Try a sample PDF in Notes. Mock annotations last until the service stops."
+      : "Open in Notes keeps a private copy and your annotations on this computer. Reopen the same version to continue."}</p>
     {available.length ? available.map(({ course, entries }) => {
       const modules = new Map<string, typeof entries>();
       for (const file of entries) {
@@ -67,11 +71,14 @@ export function Materials({ view }: { view: View }) {
             <h3 className={s.group}>{name}</h3>
             {files.map(item => {
               const Icon = icons[item.type] ?? TbFileDescription;
-              return <button className={s.row} key={item.id} onClick={() => view.open({ type: "material", course, item })}>
-                <Icon size={20} /><span className={s.grow}><strong>{item.title}</strong>
-                  <span className={s.meta}>{[item.type, fileSize(item.size), item.indexed && "Text indexed"].filter(Boolean).join(" · ")}</span></span>
-                {item.updated && <span className={s.meta}>{day(item.updated)}</span>}<TbChevronRight size={15} />
-              </button>;
+              return <div className={s.material} key={item.id}>
+                <button className={s.row} onClick={() => view.open({ type: "material", course, item })}>
+                  <Icon size={20} /><span className={s.grow}><strong>{item.title}</strong>
+                    <span className={s.meta}>{[item.type, fileSize(item.size), item.indexed && "Text indexed"].filter(Boolean).join(" · ")}</span></span>
+                  {item.updated && <span className={s.meta}>{day(item.updated)}</span>}<TbChevronRight size={15} />
+                </button>
+                <OpenPdf compact view={view} course={course} item={item} />
+              </div>;
             })}
           </div>)}
         </div> : <Empty title="No indexed files">The syllabus is available above.</Empty>}

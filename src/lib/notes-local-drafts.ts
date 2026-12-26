@@ -36,12 +36,12 @@ export function removeWorkspaceDrafts(userId: string, noteId: string) {
   if (typeof window === "undefined") return;
   clearNoteDraft(userId, noteId);
   const exact = [surfaceKey(userId, noteId), `recording-recovery:${userId}:${noteId}`, `ink-surface:${userId}:${noteId}`];
-  const prefixes = [`committed-ink-draft:${userId}:notes/${noteId}/`, `ink-page:${userId}:${noteId}:`, `ink-tool:${userId}:${noteId}:`];
+  const prefixes = [`ink-board-view:${userId}:${noteId}:`, `committed-ink-draft:${userId}:notes/${noteId}/`, `ink-page:${userId}:${noteId}:`, `ink-tool:${userId}:${noteId}:`];
   try { const keys = Object.keys(localStorage).filter(key => exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix))); keys.forEach(key => localStorage.removeItem(key)); } catch { /* Storage may be disabled. */ }
 }
 /** Replay only locally changed IDs, leaving unrelated cloud edits untouched. */
 export function mergeInkDraft(current: InkObject[], draft: InkDraft): InkObject[] {
   const values = new Map(current.map(o => [o.id, o])), before = new Map(draft.before.map(o => [o.id, o])), after = new Map(draft.after.map(o => [o.id, o]));
-  for (const id of new Set([...before.keys(), ...after.keys()])) { if (JSON.stringify(before.get(id)) === JSON.stringify(after.get(id))) continue; const next = after.get(id); if (next) values.set(id, next); else values.delete(id); }
+  for (const id of new Set([...before.keys(), ...after.keys()])) { if (before.has(id) && after.has(id) && JSON.stringify(before.get(id)) === JSON.stringify(after.get(id))) continue; const next = after.get(id); if (next) values.set(id, next); else values.delete(id); }
   return [...values.values()];
 }

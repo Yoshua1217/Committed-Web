@@ -4,6 +4,12 @@ Open [Academics](http://localhost:3000/dashboard/academics) from the dashboard�
 
 ## Try it locally
 
+For a personal Windows test, check [private access](#private-access) first. With Node 24 and the project dependencies installed, double-click **Start Canvas.cmd** in the project folder or run `npm run academics:start`. The launcher checks port 3000, reuses Committed if present or starts a loopback-only app, then prompts for private input. After a valid entry it opens the local setup page. Sign in, select **Personal test**, enter only the temporary `AC-` code from that window, then choose **Pair this computer → Sync now**. Keep the terminal open. If you see a port conflict, check the existing terminal before starting another copy.
+
+The [hosted site](https://yoshua1217.github.io/Committed-Web/dashboard/academics) lets you try the sample dashboard, grade calculator and PDF notebook. **Connect Canvas → Open local app** opens the separate app on the same computer after startup. A phone's localhost belongs to the phone. The hosted origin cannot read the companion. GitHub project paths under the same host share a [browser origin](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
+
+### Manual startup and offline use
+
 Use Node 24 in this checkout. If the normal Committed dev server is already running on port 3000, use it. Otherwise start it in one terminal.
 
 ```powershell
@@ -26,7 +32,7 @@ Open Committed at `http://localhost:3000` or `http://127.0.0.1:3000` and sign in
 
 UAlberta confirms [canvas.ualberta.ca as its student Canvas host](https://www.ualberta.ca/en/provost/projects-initiatives/canvas/students.html). Public documentation does not establish whether your student account may create or use personal access tokens. This checkout has been tested with fixtures only.
 
-Only use the personal mode for your own development test if your institution permits it. Review Canvas **Account → Settings → Approved Integrations** privately. If access is unavailable or permission is unclear, continue using the sample or mock. Do not work around access restrictions. See [UAlberta Canvas support](https://www.ualberta.ca/en/centre-for-teaching-and-learning/canvas-supports/ask-for-help.html).
+Only use the personal mode for your own development test if your institution permits it. In Canvas, check **Account → Settings → Approved Integrations** privately. If authorized, choose **New Access Token**, describe the test, choose a short expiry and generate the token. If the control is missing or permission is unclear, stop and use the sample or mock. See [Canvas token settings](https://community.instructure.com/en/instructure/kb/articles/662901-how-do-i-manage-api-access-tokens-in-my-user-account) and [UAlberta Canvas support](https://www.ualberta.ca/en/centre-for-teaching-and-learning/canvas-supports/ask-for-help.html).
 
 A personal token can confer broad permissions even though this reader makes GET requests only. Use a short expiry where available. Enter it only at the hidden terminal prompt. Never paste it into the pairing field, chat, a shell command, an environment file, a support ticket or source control. The companion keeps it in memory for that run, with no saved credential. Stopping the service does not revoke the token in Canvas. Manage revocation privately through Canvas.
 
@@ -57,11 +63,19 @@ Version 1 accepts percentages or total points. Nested weights are percentages of
 
 Demo changes last in the current view session. Mock changes last in the running companion. Personal and offline changes are protected with the local snapshot and follow its retention rules. A refresh checks assignment IDs, group, name, scale and available points. Changed mappings pause estimates until reviewed. Real Canvas data cannot be paired to a hosted page.
 
+### Canvas PDFs in Notes
+
+In **Academics → Materials**, choose **Open in Notes** beside a PDF or in its details. To continue later, pair using the same account and open **Notes → Canvas PDFs**. The Notes viewer uses Committed's PDF renderer and ink canvas. Choose a pen or highlighter, draw, or select **Add text** and tap the page. Undo and redo apply to the current page. Wait for the local save indicator before leaving. If a newer page exists, an older edit cannot replace it.
+
+In personal mode the first open saves a protected copy with the original sanitized filename, course, term, module, file ID and version date. The reader rechecks access, metadata, MIME, file signature and page bounds. Limits include 6 MiB, 200 pages, 32 saved versions, 320 MiB per profile and 1 MiB of annotations per page. Password-protected, damaged, unusually large or redirected files may require the original Canvas viewer. Reopening the same version preserves the local copy. A new version gets a separate entry. No changes are sent to Canvas or synced notebooks.
+
+Offline mode can reopen existing copies. Clearing the sync snapshot or reaching its retention limit leaves saved notes intact. With no active snapshot, offline mode only shows a shelf belonging to a single, unambiguous Canvas identity for this profile. There is no automatic cleanup or in-app deletion of saved PDF versions. The unconnected sample uses fictional pages in tab memory until reload. Mock mode lasts until the mock service stops.
+
 ### File text
 
 Sync indexes metadata. **Index text locally** is an explicit, single-file operation for eligible PDFs up to 6 MiB and UTF-8 text files up to 256 KiB. The service rechecks your enrollment, visibility, file ID, date, size, type and name. Only matching direct downloads at the exact institution host are allowed. It sends no Canvas bearer to file URLs and follows no redirects. Canvas installations using a CDN or login redirect will require opening the original in Canvas.
 
-Only extracted text enters the snapshot. Original bytes are transient. PDF text extraction runs in a bounded worker with external fetching disabled. Limits are 40 pages, 80,000 characters per file and 25 indexed files per snapshot. Scans, password protection, figures and equations may require the original. Use **Remove indexed text** to forget one item. Changed, expired or no-longer-visible files lose their index on refresh.
+Only extracted text enters the snapshot. Indexing alone discards the original bytes. PDF text extraction runs in a bounded worker with external fetching disabled. Limits are 40 pages, 80,000 characters per file and 25 indexed files per snapshot. Scans, password protection, figures and equations may require the original. Use **Remove indexed text** to forget one item. Changed, expired or no-longer-visible files lose their index on refresh.
 
 ## Local boundaries
 
@@ -113,7 +127,7 @@ $env:NEXT_TELEMETRY_DISABLED = "1"
 node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3016
 ```
 
-With port 47831 free, run the smoke in a third terminal. If Playwright is missing, install it in the ignored test tools folder with `npm install --prefix .next-ink-test/academics-qa/browser-tools --ignore-scripts --no-audit --no-fund playwright@1.64.1`. The app’s lint dependencies already provide axe-core.
+With test port 47832 free, run the smoke in a third terminal. The browser smoke uses a separate mock port and leaves the personal service on 47831 alone. If Playwright is missing, install it in the ignored test tools folder with `npm install --prefix .next-ink-test/academics-qa/browser-tools --ignore-scripts --no-audit --no-fund playwright@1.64.1`. The app's lint dependencies already provide axe-core.
 
 ```powershell
 npm run test:academics:browser

@@ -9,6 +9,7 @@ import { startBridge } from "../scripts/academics/server.mts";
 import { canvasSource } from "../scripts/academics/reader.mts";
 import { sqliteStore } from "../scripts/academics/sqlite.mjs";
 import { mockCanvas } from "../scripts/academics/mock.mts";
+import { browserTestPort } from "../src/lib/academics.ts";
 
 const require = createRequire(new URL("../.next-ink-test/academics-qa/browser-tools/package.json", import.meta.url));
 const { chromium } = require("playwright");
@@ -24,6 +25,8 @@ const page = await context.newPage();
 const failures = [];
 const external = new Set();
 const academicRequests = [];
+let checkPrivate = false;
+const label = "Review pointer indirection 4318";
 let simulateFailure = false;
 let simulateStale = false;
 let simulateEmpty = false;
@@ -41,7 +44,7 @@ const source = {
     return data;
   },
 };
-const bridge = await startBridge("mock", sqliteStore(true), source);
+const bridge = await startBridge("mock", sqliteStore(true), source, browserTestPort);
 page.setDefaultTimeout(25000);
 const button = name => page.getByRole("button", { name, exact: true });
 const section = name => page.getByRole("navigation", { name: "Academics sections" }).getByRole("button", { name });
@@ -50,8 +53,14 @@ const visible = async text => page.getByText(text, { exact: true }).first().wait
 page.on("pageerror", error => failures.push(error.message.slice(0, 150)));
 await context.route("**/*", route => {
   const url = new URL(route.request().url());
-  if (url.origin === origin || (url.hostname === "127.0.0.1" && ["9099", "8085", "9199", "47831"].includes(url.port))) {
-    if (url.port === "47831") academicRequests.push(url.pathname);
+  if (url.port !== String(browserTestPort)) {
+    const data = route.request().postDataBuffer() ?? Buffer.alloc(0);
+    if ([label, "Pointers and arrays.pdf", "Make a glossary of the central ideas", bridge.code].some(value =>
+      data.includes(value) || url.href.includes(encodeURIComponent(value)))) failures.push("private content left companion");
+    if (checkPrivate && url.port === "9199") failures.push("storage request while annotating");
+  }
+  if (url.origin === origin || (url.hostname === "127.0.0.1" && ["9099", "8085", "9199", String(browserTestPort)].includes(url.port))) {
+    if (url.port === String(browserTestPort)) academicRequests.push(url.pathname);
     return route.continue();
   }
   if (url.hostname !== "fonts.googleapis.com" && url.hostname !== "fonts.gstatic.com") external.add(url.hostname);
@@ -79,6 +88,81 @@ async function audit(name) {
     return violations.map(v => ({ id: v.id, elements: v.nodes.slice(0, 3).map(n => n.target.join(" ")) }));
   });
   if (issues.length) failures.push({ name, issues });
+}
+
+async function openNotebook(mock) {
+  const start = academicRequests.length;
+  checkPrivate = true;
+  await section("Materials").click();
+  const title = page.getByRole("button", { name: /Pointers and arrays\.pdf/ });
+  if (mock) {
+    await title.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Open in Notes" }).click();
+  } else {
+    await title.locator("..").getByRole("button", { name: "Open in Notes" }).click();
+  }
+  await page.waitForURL(origin + "/dashboard/notes/canvas");
+  await visible("Pointers and arrays.pdf");
+  const background = page.locator(".ink-pdf-background");
+  await background.waitFor();
+  await background.evaluate(img => img.decode());
+  assert.equal(context.pages().length, 1);
+  assert.equal(await background.evaluate(img => img.src.startsWith("blob:") && img.naturalWidth > 500), true);
+  await button("Fit page").click();
+  const box = await background.boundingBox();
+  const x = box.x + box.width * .18;
+  const y = box.y + box.height * .44;
+  await button("Definition blue").click();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 34, y + 18, { steps: 8 });
+  await page.mouse.move(x + 74, y - 10, { steps: 8 });
+  await page.mouse.up();
+  await visible("1 annotation");
+  await button("Undo").click();
+  await visible("0 annotations");
+  await button("Redo").click();
+  await visible("1 annotation");
+  await button("Add text").click();
+  await page.mouse.click(x, y + 44);
+  await page.getByRole("textbox", { name: "Text annotation" }).fill(label);
+  await button("Add annotation").click();
+  await visible("2 annotations");
+  await visible(mock ? "Saved in mock" : "In this tab");
+  await shot(mock ? "canvas-annotated" : "canvas-demo");
+  await audit("canvas-annotation");
+  await button("Next page").click();
+  await visible("0 annotations");
+  assert.equal(await page.getByLabel("PDF page", { exact: true }).inputValue(), "2");
+  await button("Previous page").click();
+  await visible("2 annotations");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await shot("canvas-phone");
+  assert.equal(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await button("Canvas PDFs").click();
+  await page.getByRole("heading", { name: "Canvas PDFs" }).waitFor();
+  await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).click();
+  await visible("2 annotations");
+  assert.equal(await page.evaluate(sample => JSON.stringify([localStorage, sessionStorage]).includes(sample), label), false);
+  await button("Academics").click();
+  await visible("My courses");
+  await section("Materials").click();
+  await title.locator("..").getByRole("button", { name: "Open in Notes" }).click();
+  await visible("2 annotations");
+  await button("Canvas PDFs").click();
+  await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).count(), 1);
+  await shot("canvas-shelf");
+  await page.locator("main").getByRole("link", { name: "Academics" }).click();
+  await visible("My courses");
+  const requests = academicRequests.slice(start);
+  if (mock) {
+    assert.equal(requests.filter(p => p === "/notes/open").length, 2);
+    assert.ok(requests.filter(p => p === "/notes/save").length >= 2);
+  } else assert.deepEqual(requests, []);
+  checkPrivate = false;
+  console.log("PASS " + (mock ? "paired" : "sample") + " PDF inside Notes, ink, undo, text, turn pages, shelf, reopen, isolation");
 }
 
 try {
@@ -152,6 +236,7 @@ try {
   assert.ok(contents.includes("BEGIN:VEVENT") && contents.endsWith("END:VCALENDAR\r\n"));
   await shot("calendar");
   console.log("PASS what-if calculation, ambiguous grading, assignment rubric, types, syllabus search, local read, calendar file");
+  await openNotebook(false);
   await section("Overview").click();
   await button("Connect Canvas").click();
   await shot("connection");
@@ -228,6 +313,7 @@ try {
   await button("Clear search").click();
   await section("Overview").click();
   console.log("PASS explicit PDF indexing and local full-text search");
+  await openNotebook(true);
   simulateFailure = true;
   await button("Sync now").click();
   await page.getByRole("alert").getByText(/Canvas could not verify/).waitFor();
@@ -261,6 +347,51 @@ try {
   await button("Bible").click();
   await page.waitForURL(origin + "/dashboard/bible");
   await page.locator("main h1").first().waitFor();
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "My Bible" }).waitFor();
+  await button("+ New challenge").click();
+  await page.getByRole("heading", { name: "New challenge" }).waitFor();
+  await page.keyboard.press("Escape");
+  await button("Log reading").click();
+  await page.getByRole("heading", { name: "Log reading" }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS Bible library, challenge and reading forms");
+  await button("Tools").click();
+  await visible("Goals & Buckets");
+  await page.locator("main").getByRole("button", { name: /Tasks/ }).click();
+  await page.waitForURL(origin + "/dashboard/tasks");
+  await button("Tools").click();
+  await page.getByRole("button", { name: /Goals & Buckets/ }).click();
+  await page.waitForURL(origin + "/dashboard/overview");
+  await button("Calendar").click();
+  await page.getByRole("group", { name: "Calendar view" }).waitFor();
+  await button("Next").click();
+  await button("Previous").click();
+  await page.getByText("Tasks & calendar settings", { exact: true }).click();
+  assert.equal(await page.locator("details.calendar-options").evaluate(el => el.open), true);
+  await button("Notes").click();
+  await page.getByRole("link", { name: /Canvas PDFs/ }).click();
+  await page.getByRole("heading", { name: "Canvas PDFs" }).waitFor();
+  await visible("No PDFs here yet");
+  console.log("PASS Tools, Tasks, Goals and Buckets, Calendar, Notes shelf after disconnect");
+  // A new disposable emulator-only whiteboard must still use the ordinary
+  // editor, independently of the private PDF shelf.
+  await page.locator("main").getByRole("link", { name: "Notes", exact: true }).click();
+  await page.locator('.notes-create-actions button[title="New note"]').click();
+  await page.locator(".ink-new-note-options").getByRole("button", { name: /Whiteboard/ }).click();
+  await visible("Board 1 / 1");
+  await button("Add whiteboard to the right").click();
+  await visible("Board 2 / 2");
+  await button("Previous page").click();
+  await visible("Board 1 / 2");
+  await page.locator("main .ink-ui").getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("dialog", { name: "Handwriting settings" }).getByRole("tab", { name: "Whiteboard", exact: true }).click();
+  await button("Download PNG").waitFor();
+  await visible("Erase protection");
+  await button("Close settings").click();
+  console.log("PASS normal whiteboard creation, board navigation, PNG and eraser settings");
+  await button("Bible").click();
+  await page.waitForURL(origin + "/dashboard/bible");
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Open more navigation").click();
   await page.getByRole("menuitem", { name: "Academics" }).click();
@@ -291,6 +422,14 @@ try {
   await section("Materials").click();
   await checkWidth(320);
   console.log("PASS Bible route, mobile More, light/dark layouts");
+  await page.goto(origin + "/dashboard/academics?canvasSetup=live", { waitUntil: "domcontentloaded" });
+  await page.getByRole("dialog", { name: "Connect Canvas" }).waitFor();
+  assert.equal(await button("Personal test").getAttribute("aria-pressed"), "true");
+  await page.getByLabel("One-time local pairing code").waitFor();
+  await audit("personal setup");
+  console.log("PASS local launcher mode, pairing form and mobile setup");
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await shot("local-setup");
   assert.deepEqual([...external], [], "Unexpected attempts outside loopback");
   assert.deepEqual(failures, []);
   console.log("PASS browser smoke, responsive dimensions, accessibility and network checks");

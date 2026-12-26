@@ -4,6 +4,7 @@ import { useDeferredValue, useRef, useState } from "react";
 import { TbAlertCircle, TbFlask2, TbLock, TbPlug, TbRefresh, TbSearch, TbSettings, TbWifiOff, TbX } from "react-icons/tb";
 import { useAuth } from "@/lib/auth-context";
 import { staleAfter } from "@/lib/academics";
+import { localSetupMode } from "@/lib/academics-setup";
 import { useAcademics } from "./use-academics";
 import { Connection } from "./connection";
 import { DetailDialog, Empty, tabs, when, type Detail, type Tab, type View } from "./ui";
@@ -22,7 +23,7 @@ function Workspace({ user }: { user: { uid: string } }) {
   const [tab, setTab] = useState<Tab>("Overview");
   const [courseId, setCourseId] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState(() => mode === "demo" && !!localSetupMode());
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim());
   const searchRef = useRef<HTMLInputElement>(null);

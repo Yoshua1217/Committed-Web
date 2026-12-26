@@ -9,6 +9,7 @@ export type InkObject = {
   style: Pen["style"]; pressure: number; order: number;
   x?: number; y?: number; w?: number; h?: number; rotation?: number;
   url?: string; text?: string; group?: string; audioTime?: number; audioRecordingId?: string;
+  eraseProtected?: boolean;
   board?: import("./canvas-model").CanvasStyle;
 };
 export type NoteSurface = { id: string; kind: "typed" | "ink" | "whiteboard" | "canvas" | "pdf"; name: string; order: number; hidden?: boolean; deleted?: boolean; content?: string; pdfPath?: string; pdfName?: string; pageCount?: number };
@@ -79,18 +80,45 @@ export function lassoObjects(objects: InkObject[], polygon: Point[]): { objects:
   for (const o of output) if (o.group && groups.has(o.group) && !selected.includes(o.id)) selected.push(o.id);
   return { objects: output, selected };
 }
+export function clearWhiteboard(objects: InkObject[]) {
+  return objects.filter(object => object.eraseProtected);
+}
+
+// Committed strokes are immutable. New fragments get their own bounds.
+const eraseBounds = new WeakMap<InkObject, Bounds>();
 export function eraseObjects(objects: InkObject[], from: Point, to: Point, radius: number, partial: boolean): InkObject[] {
-  return objects.flatMap(object => {
-    if (object.kind !== "stroke") return [object];
-    const points = samplePoints(object.points, Math.max(1, radius / 2));
-    const erased = points.map(p => distanceToSegment(p, from, to) <= radius + object.width / 2);
-    if (!erased.some(Boolean)) return [object];
-    if (!partial) return [];
-    const parts: InkObject[] = []; let run: Point[] = [];
-    const flush = () => { if (run.length) parts.push({ ...object, id: uid(), points: run }); run = []; };
-    points.forEach((p, i) => { if (erased[i]) flush(); else run.push(p); }); flush();
-    return parts;
-  });
+  const left = Math.min(from.x, to.x) - radius, right = Math.max(from.x, to.x) + radius;
+  const top = Math.min(from.y, to.y) - radius, bottom = Math.max(from.y, to.y) + radius;
+  let result: InkObject[] | undefined;
+  for (let i = 0; i < objects.length; i++) {
+    const object = objects[i];
+    if (!object.eraseProtected && object.kind === "stroke") {
+      let bounds = eraseBounds.get(object);
+      if (!bounds) {
+        bounds = objectBounds([object]) ?? undefined;
+        if (bounds) eraseBounds.set(object, bounds);
+      }
+      if (bounds && bounds.x <= right && bounds.x + bounds.w >= left && bounds.y <= bottom && bounds.y + bounds.h >= top) {
+        const points = samplePoints(object.points, Math.max(1, radius / 2));
+        const hit = (p: Point) => distanceToSegment(p, from, to) <= radius + object.width / 2;
+        const first = points.findIndex(hit);
+        if (first >= 0) {
+          result ??= objects.slice(0, i);
+          if (partial) {
+            let start = 0;
+            for (let k = first; k <= points.length; k++) {
+              if (k < points.length && !hit(points[k])) continue;
+              if (start < k) result.push({ ...object, id: uid(), points: points.slice(start, k) });
+              start = k + 1;
+            }
+          }
+          continue;
+        }
+      }
+    }
+    result?.push(object);
+  }
+  return result ?? objects;
 }
 export type Bounds = { x: number; y: number; w: number; h: number };
 export function objectBounds(objects: InkObject[]): Bounds | null {
@@ -154,13 +182,6 @@ export function fountainWidths(pen: { width: number; minWidth?: number; maxWidth
   const min = Math.max(Number.EPSILON, pen.minWidth ?? Math.max(.5, pen.width * .4));
   return { min, max: Math.max(min, pen.maxWidth ?? pen.width * 3) };
 }
-/** Convert screen-sized presets once at pen-down; saved ink keeps document widths. */
-export function penAtZoom(pen: Pen, scale: number): Pen {
-  const zoom = Number.isFinite(scale) && scale > 0 ? scale : 1;
-  const widths = fountainWidths(pen);
-  return { ...pen, width: pen.width / zoom, ...(pen.style === "fountain" ? { minWidth: widths.min / zoom, maxWidth: widths.max / zoom } : {}) };
-}
-
 /** Page pixels per millisecond: speed stays consistent when replayed or zoomed. */
 export function fountainSpeedWidth(pen: { width: number; minWidth?: number; maxWidth?: number }, a: Point, b: Point) {
   const { min, max } = fountainWidths(pen);

@@ -14,6 +14,14 @@ interface ToolCard {
 
 const tools: ToolCard[] = [
   {
+    id: "goals",
+    title: "Goals & Buckets",
+    description: "Track goals and organize habits into buckets.",
+    icon: "flag",
+    color: "#42ba85",
+    href: "/dashboard/overview"
+  },
+  {
     id: "ai-chat",
     title: "AI Chat",
     description: "Get coaching and ideas for your habits and routine.",

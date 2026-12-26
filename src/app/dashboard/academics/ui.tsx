@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { TbArrowUpRight, TbX } from "react-icons/tb";
+import { useRouter } from "next/navigation";
+import { TbArrowUpRight, TbNotes, TbX } from "react-icons/tb";
 import { indexLimit, statusOf, syllabusExcerpts, type Assignment, type Course, type CourseEvent, type Material, type Snapshot } from "@/lib/academics";
 import type { Academics } from "./use-academics";
 import s from "./academics.module.css";
@@ -75,6 +76,17 @@ export function percent(score: number | null) {
 export function fileSize(size: number | null) {
   if (size === null || size < 0) return "";
   return size >= 1_000_000 ? (size / 1_000_000).toFixed(1) + " MB" : Math.ceil(size / 1000) + " KB";
+}
+
+export function OpenPdf({ course, item, view, compact }: { course: Course; item: Material; view: View; compact?: boolean }) {
+  const router = useRouter();
+  if (item.type !== "PDF") return null;
+  if (!item.size || indexLimit(item) < item.size) {
+    return compact ? null : <p className={s.meta}>Notes needs a dated PDF with a known size up to 6 MiB. Check the original in Canvas.</p>;
+  }
+  return <button className={compact ? s.secondary : s.primary} disabled={view.busy} onClick={async () => {
+    if (await view.model.openPdf(course, item)) router.push("/dashboard/notes/canvas");
+  }}><TbNotes size={17} />Open in Notes</button>;
 }
 
 export function DetailDialog({ detail, view, close }: { detail: Detail; view: View; close: () => void }) {
@@ -153,6 +165,14 @@ export function DetailDialog({ detail, view, close }: { detail: Detail; view: Vi
     content = <>
       <p>{[m.module, m.type, fileSize(m.size)].filter(Boolean).join(" · ")}</p>
       {m.updated && <p className={s.meta}>Updated {when(m.updated)}</p>}
+      {m.type === "PDF" && <div className={s.stack}>
+        <div className={s.actions}><OpenPdf view={view} course={course} item={m} /></div>
+        <p className={s.meta}>{mode === "demo" ? "Practice on a sample PDF. Annotations stay in this tab until reload."
+          : mode === "mock" ? "Practice on a sample PDF. Annotations last until the mock service stops."
+          : mode === "offline" ? "Reopen a PDF you already saved on this computer."
+          : "Opens a private copy on this computer. Reopening keeps your annotations. Nothing uploads to synced Notes or Canvas."}</p>
+        {pending === "openPdf" && <p role="status">Checking the local copy and PDF…</p>}
+      </div>}
       {m.indexed ? <>
         <div className={s.stack}>
           <strong>Searchable text {m.indexed.truncated && "· Partial"}</strong>
@@ -171,7 +191,7 @@ export function DetailDialog({ detail, view, close }: { detail: Detail; view: Vi
         <button className={s.primary} disabled={view.busy} onClick={() => void run("index", { courseId: course.id, id: m.id })}>
           {pending === "index" ? "Indexing…" : "Index text locally"}
         </button>
-      </> : <p className={s.meta}>{view.real ? "This entry contains metadata only. Open the original in Canvas." : "This sample has no attached file."}</p>}
+      </> : m.type !== "PDF" && <p className={s.meta}>{view.real ? "This entry contains metadata only. Open the original in Canvas." : "This sample has no attached file."}</p>}
       {link(m.fileId ? "/files/" + encodeURIComponent(m.fileId) : "/modules")}
     </>;
   }

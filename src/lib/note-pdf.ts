@@ -5,14 +5,18 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PdfTextLine } from "./pdf-highlight";
 export type { PdfTextLine } from "./pdf-highlight";
 
-export async function openPdf(blob: Blob): Promise<PDFDocumentProxy> {
+export async function openPdf(blob: Blob, privateCopy = false): Promise<PDFDocumentProxy> {
   // Modern PDF.js worker messages can hang on WebViews without Promise.try.
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   // Next assets expose the deployment prefix, including GitHub Pages subpaths.
   const script = document.querySelector<HTMLScriptElement>('script[src*="/_next/"]');
   const base = script ? new URL(script.src).pathname.split("/_next/")[0] : "";
   pdfjs.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.${pdfjs.version}.min.mjs`;
-  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${base}/pdf-cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}/pdf-fonts/`, wasmUrl: `${base}/pdf-wasm/` });
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(await blob.arrayBuffer()), cMapUrl: `${base}/pdf-cmaps/`, cMapPacked: true,
+    standardFontDataUrl: `${base}/pdf-fonts/`, wasmUrl: `${base}/pdf-wasm/`,
+    ...(privateCopy ? { verbosity: 0, enableXfa: false, maxImageSize: 16_000_000, disableAutoFetch: true, disableStream: true } : {}),
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -51,12 +55,35 @@ export async function renderPdfPage(pdf: PDFDocumentProxy, pageNumber: number, w
   const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PDF page could not be rendered.")), "image/png"));
   return { url: URL.createObjectURL(blob), lines, width: viewport.width, height: viewport.height };
 }
+function encodeFile(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function shareWhiteboard(blob: Blob, name: string) {
+  const { Capacitor, registerPlugin } = await import("@capacitor/core");
+  if (Capacitor.getPlatform() === "android") {
+    const files = registerPlugin<{ shareWhiteboard(options: { data: string }): Promise<void> }>("NoteFiles");
+    await files.shareWhiteboard({ data: await encodeFile(blob) });
+    return;
+  }
+  const files = [new File([blob], name, { type: "image/png" })];
+  if (!navigator.share || !navigator.canShare?.({ files })) {
+    throw new Error("This browser can’t share images directly. Download the PNG to attach it instead.");
+  }
+  await navigator.share({ files });
+}
+
 export async function downloadBlob(blob: Blob, name: string) {
   const { Capacitor, registerPlugin } = await import("@capacitor/core");
   if (Capacitor.getPlatform() === "android") {
-    const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(blob); });
+    const data = await encodeFile(blob);
     const files = registerPlugin<{ saveFile: (options: { name: string; mimeType: string; data: string }) => Promise<void> }>("NoteFiles");
-    await files.saveFile({ name, mimeType: blob.type, data: dataUrl.split(",")[1] }); return;
+    await files.saveFile({ name, mimeType: blob.type, data }); return;
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

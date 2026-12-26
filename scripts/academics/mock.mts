@@ -1,15 +1,11 @@
 import { demoSnapshot } from "../../src/lib/academics-demo.ts";
+import { samplePdf } from "../../src/lib/academics-sample-pdf.ts";
 import type { Material } from "../../src/lib/academics.ts";
 
 async function sampleFile(file: Material) {
   if (file.type === "Text") return Buffer.from("Configure the compiler and run the example program in a clean directory. Check for memory leaks with Valgrind.");
   if (file.type !== "PDF") return null;
-  const { PDFDocument } = await import("pdf-lib");
-  const pdf = await PDFDocument.create();
-  const page = pdf.addPage();
-  page.drawText(file.title, { x: 45, y: 720, size: 16 });
-  page.drawText("Sample reading. Make a glossary of the central ideas before the tutorial.", { x: 45, y: 670, size: 11 });
-  return pdf.save();
+  return samplePdf(file.title);
 }
 
 // The mock companion goes through exactly the same HTTP reader and cache as

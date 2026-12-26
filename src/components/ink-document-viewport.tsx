@@ -8,10 +8,20 @@ const DocumentViewContext = createContext<DocumentView | null>(null);
 export const useDocumentView = () => useContext(DocumentViewContext);
 
 /** One scroll surface and scale for every page, including pages mounted lazily. */
-export default function InkDocumentViewport({ pages, reading, onScroll, children, initialScale }: { pages: InkPage[]; reading: boolean; onScroll: (element: HTMLDivElement) => void; children: ReactNode; initialScale?: number }) {
+export default function InkDocumentViewport({ pages, reading, onScroll, children, initialScale, boardKey }: { boardKey?: string; pages: InkPage[]; reading: boolean; onScroll: (element: HTMLDivElement) => void; children: ReactNode; initialScale?: number }) {
   const root = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(initialScale ?? 1);
-  const currentScale = useRef(initialScale ?? 1);
+  const [saved] = useState(() => {
+    if (!boardKey) return null;
+    try {
+      const v = JSON.parse(localStorage.getItem(boardKey) ?? "null");
+      if (v && Number.isFinite(v.scale) && v.scale >= .1 && v.scale <= 6 && Number.isFinite(v.left) && Number.isFinite(v.top)) {
+        return { scale: Number(v.scale), left: Number(v.left), top: Number(v.top) };
+      }
+    } catch { /* Storage can be unavailable. */ }
+    return null;
+  });
+  const [scale, setScale] = useState(saved?.scale ?? initialScale ?? 1);
+  const currentScale = useRef(scale);
   const zoomFrame = useRef<number | null>(null);
   const pendingZoom = useRef<{ scale: number; x?: number; y?: number } | null>(null);
   const scrollFrame = useRef<number | null>(null);
@@ -23,29 +33,65 @@ export default function InkDocumentViewport({ pages, reading, onScroll, children
   };
   const mode = useRef<"width" | "page" | "manual">(initialScale === undefined ? "width" : "manual");
   const initialCentered = useRef(false);
+  const committedScale = useRef(scale);
+  useLayoutEffect(() => { committedScale.current = scale; }, [scale]);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!boardKey || !element) return;
+    const remember = () => {
+      if (!initialCentered.current || !element.clientWidth) return;
+      try {
+        localStorage.setItem(boardKey, JSON.stringify({ scale: committedScale.current, left: element.scrollLeft, top: element.scrollTop }));
+      } catch { /* Storage can be unavailable. */ }
+    };
+    window.addEventListener("pagehide", remember);
+    document.addEventListener("visibilitychange", remember);
+    return () => {
+      remember();
+      window.removeEventListener("pagehide", remember);
+      document.removeEventListener("visibilitychange", remember);
+    };
+  }, [boardKey]);
   const anchor = useRef<{ x: number; y: number; left: number; top: number; ratio: number; page?: HTMLElement; pageX?: number; pageY?: number } | null>(null);
   const width = Math.max(1, ...pages.map(page => page.paper.width));
   const height = Math.max(1, ...pages.map(page => page.paper.height));
   useLayoutEffect(() => {
     const element = root.current;
     if (!element || initialScale === undefined || initialCentered.current) return;
+    if (boardKey && !saved && element.clientWidth && element.clientHeight) {
+      const fitScale = Math.max(.1, Math.min(1, (element.clientWidth - 96) / width, (element.clientHeight - 148) / height));
+      if (scale !== fitScale) {
+        currentScale.current = fitScale;
+        setScale(fitScale);
+        return;
+      }
+    }
     // Ink mounts after its object subscription resolves. Center once the real
     // transformed paper is available, then leave subsequent navigation alone.
     const center = () => {
-      const page = element.querySelector<HTMLElement>(".ink-page");
+      const page = element.querySelector<HTMLElement>(boardKey ? "[data-side='0'] .ink-page" : ".ink-page");
       if (!page || initialCentered.current) return;
       const board = page.getBoundingClientRect(), viewport = element.getBoundingClientRect();
       if (!board.width || !element.clientWidth || !element.clientHeight) return;
-      element.scrollLeft += board.left + board.width / 2 - viewport.left - element.clientLeft - element.clientWidth / 2;
-      element.scrollTop += board.top + board.height / 2 - viewport.top - element.clientTop - element.clientHeight / 2;
+      if (saved) {
+        element.scrollLeft = saved.left;
+        element.scrollTop = saved.top;
+      } else {
+        element.scrollLeft += board.left + board.width / 2 - viewport.left - element.clientLeft - element.clientWidth / 2;
+        element.scrollTop += board.top + board.height / 2 - viewport.top - element.clientTop - element.clientHeight / 2;
+      }
       initialCentered.current = true;
     };
-    const mutations = new MutationObserver(center), resize = new ResizeObserver(center);
+    const check = () => {
+      center();
+      if (initialCentered.current) { mutations.disconnect(); resize.disconnect(); }
+    };
+    const mutations = new MutationObserver(check), resize = new ResizeObserver(check);
     mutations.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
     resize.observe(element);
-    center();
+    check();
     return () => { mutations.disconnect(); resize.disconnect(); };
-  }, [initialScale]);
+  }, [initialScale, boardKey, saved, scale, width, height]);
   const commitScale = (next: number, x?: number, y?: number) => {
     const element = root.current;
     if (!element) return;
@@ -54,7 +100,7 @@ export default function InkDocumentViewport({ pages, reading, onScroll, children
     const ax = x === undefined ? element.clientWidth / 2 : x - box.left;
     const ay = y === undefined ? element.clientHeight / 2 : y - box.top;
     anchor.current = { x: ax, y: ay, left: element.scrollLeft, top: element.scrollTop, ratio: next / scale };
-    const page = Array.from(element.querySelectorAll<HTMLElement>("[data-pdf-page-id]")).find(item => item.getBoundingClientRect().bottom > box.top + ay);
+    const page = Array.from(element.querySelectorAll<HTMLElement>(boardKey ? "[data-side='0']" : "[data-pdf-page-id]")).find(item => item.getBoundingClientRect().bottom > box.top + ay);
     if (page) {
       const bounds = page.getBoundingClientRect();
       Object.assign(anchor.current, { page, pageX: (box.left + ax - bounds.left) / bounds.width, pageY: (box.top + ay - bounds.top) / bounds.height });
@@ -117,7 +163,7 @@ export default function InkDocumentViewport({ pages, reading, onScroll, children
     return () => { observer.disconnect(); element.removeEventListener("wheel", wheel); };
   }, [width, height]);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  return <DocumentViewContext.Provider value={{ scale, zoom, fit }}><div className="ink-document-viewer">
+  return <DocumentViewContext.Provider value={{ scale, zoom, fit }}><div className="ink-document-viewer" style={boardKey ? { overflow: "clip" } : undefined}>
     {reading && <div className="ink-view-controls"><button onClick={() => zoom(.8)} aria-label="Zoom out">−</button><span>{Math.round(scale * 100)}%</span><button onClick={() => zoom(1.25)} aria-label="Zoom in">+</button><button onClick={() => fit("width")}>Fit width</button><button onClick={() => fit("page")}>Fit page</button></div>}
     <div ref={root} className="ink-pdf-scroll" tabIndex={0} aria-label={reading ? "PDF pages" : "Editing pages"} onScroll={trackScroll}
       onPointerDown={event => {
@@ -139,7 +185,7 @@ export default function InkDocumentViewport({ pages, reading, onScroll, children
         element.scrollTop += (previous.y - event.clientY) / before.length;
       }}
       onPointerUp={event => pointers.current.delete(event.pointerId)} onPointerCancel={event => pointers.current.delete(event.pointerId)} onLostPointerCapture={event => pointers.current.delete(event.pointerId)}>
-      <div className="ink-document-pages" style={{ width: width * scale + 40 }}>{children}</div>
+      <div className={boardKey ? "ink-document-pages whiteboard-strip" : "ink-document-pages"} style={{ width: width * scale + 40 }}>{children}</div>
     </div>
   </div></DocumentViewContext.Provider>;
 }

@@ -124,15 +124,25 @@ export function drawPaper(ctx: CanvasRenderingContext2D, paper: Paper) {
   if (paper.margin && kind !== "cornell") { ctx.strokeStyle = "#df9ea0"; line(72, 0, 72, h); }
   ctx.restore();
 }
-export async function objectsPng(objects: InkObject[], paper?: Paper, transparent = false): Promise<Blob> {
+export async function objectsPng(objects: InkObject[], paper?: Paper, transparent = false, highlightBelow = true): Promise<Blob> {
   await Promise.all(objects.filter(o => o.url).map(o => loadInkImage(o.url!)));
   const bounds = paper ? { x: 0, y: 0, w: paper.width, h: paper.height } : objectBounds(objects);
   if (!bounds) throw new Error("Select some ink first.");
   const padding = paper ? 0 : 10;
   const scale = Math.min(2, 4096 / Math.max(bounds.w + padding * 2, bounds.h + padding * 2));
   const canvas = document.createElement("canvas"); canvas.width = Math.ceil((bounds.w + padding * 2) * scale); canvas.height = Math.ceil((bounds.h + padding * 2) * scale);
-  const ctx = canvas.getContext("2d")!; ctx.scale(scale, scale); ctx.translate(-bounds.x + padding, -bounds.y + padding);
+  const ctx = canvas.getContext("2d")!;
+  // Cover the fractional last pixel when the export size is rounded up.
+  if (paper && !transparent) {
+    ctx.fillStyle = paper.color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.scale(scale, scale); ctx.translate(-bounds.x + padding, -bounds.y + padding);
   if (paper && !transparent) drawPaper(ctx, paper);
-  drawObjects(ctx, objects);
+  drawObjects(ctx, objects, highlightBelow);
   return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not create image.")), "image/png"));
+}
+
+export function whiteboardPng(objects: InkObject[], paper: Paper, highlightBelow: boolean) {
+  return objectsPng(objects, { ...paper, color: "#ffffff" }, false, highlightBelow);
 }

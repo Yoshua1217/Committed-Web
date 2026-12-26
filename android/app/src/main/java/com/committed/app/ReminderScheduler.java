@@ -94,6 +94,10 @@ final class ReminderScheduler {
     private static long nextTime(JSONObject record, long now) throws JSONException {
         JSONObject rule = record.getJSONObject("rule");
         TimeZone zone = TimeZone.getDefault();
+        if (rule.getString("kind").equals("checkin")) {
+            long at = rule.getLong("time");
+            return record.optString("lastDate").equals(rule.getString("time")) || at <= now ? -1 : at;
+        }
         if (rule.getString("kind").equals("task")) {
             long at = ReminderTime.task(rule.getString("time"), zone);
             return record.optString("lastDate").equals(rule.getString("time")) || at <= now ? -1 : at;
@@ -170,7 +174,7 @@ final class ReminderScheduler {
         PendingIntent content = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_committed).setColor(Color.rgb(65, 233, 135))
-            .setContentTitle(rule.getString("title")).setContentText(kind.equals("habit") ? "Time for your habit" : "Task reminder")
+            .setContentTitle(rule.getString("title")).setContentText(kind.equals("habit") ? "Time for your habit" : kind.equals("checkin") ? "Did you complete this? Tap to check in." : "Task reminder")
             .setPriority(NotificationCompat.PRIORITY_HIGH).setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_REMINDER).setAutoCancel(true).setContentIntent(content);
         try { notifications(context).notify(key, ALARM_ID, notification.build()); }

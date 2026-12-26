@@ -96,6 +96,13 @@
 .unread { margin: 0 7px 1px 0; background: var(--green); }
 .row, .notice { display: flex; width: 100%; min-width: 0; gap: 14px; align-items: center; text-align: left; padding: 15px 18px; color: var(--primary); }
 .row + .row, .notice + .notice, .line + .line { border-top: 1px solid var(--border); }
+.material { display: flex; align-items: center; }
+.material + .material { border-top: 1px solid var(--border); }
+.material > .secondary { margin: 0 16px 0 6px; white-space: nowrap; flex: none; }
+@media (max-width: 620px) {
+  .material { flex-direction: column; align-items: flex-start; }
+  .material > .secondary { margin: 0 12px 12px 42px; }
+}
 .grow, .gradeItem, .dateCell, .end { display: grid; gap: 3px; justify-items: start; text-align: left; min-width: 0; }
 .grow, .gradeItem { flex: 1; }
 .grow > *, .gradeItem > * { max-width: 100%; min-width: 0; }

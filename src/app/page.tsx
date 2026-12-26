@@ -2,6 +2,7 @@
 
 import { useAuth } from "@/lib/auth-context";
 import AuthScreen from "@/components/auth-screen";
+import { localSetupMode } from "@/lib/academics-setup";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
@@ -11,7 +12,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!loading && user) {
-      router.replace("/dashboard");
+      const mode = localSetupMode();
+      router.replace(mode ? "/dashboard/academics?canvasSetup=" + mode : "/dashboard");
     }
   }, [user, loading, router]);
 

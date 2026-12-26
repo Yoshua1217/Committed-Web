@@ -180,7 +180,7 @@ export default function InfiniteCanvas({ objects, onChange, pens, storageKey, st
       const c = liveInk.current!, dpr = Math.min(devicePixelRatio || 1, 2); c.width = size.w * dpr; c.height = size.h * dpr;
       const ctx = c.getContext("2d")!; ctx.setTransform(dpr * cameraRef.current.scale, 0, 0, dpr * cameraRef.current.scale, cameraRef.current.x * dpr, cameraRef.current.y * dpr); ctx.globalAlpha = g.object.opacity; drawSegment(ctx, themedInk(g.object), first, first); return;
     }
-    if (tool === "eraser" || penEraserHeld(e.nativeEvent, nativePenButtonHeld())) { g.mode = "erase"; itemsRef.current = eraseObjects(g.before, { ...p, p: .5, t: 0 }, { ...p, p: .5, t: 0 }, eraserSize, partial); showPreview(itemsRef.current); return; }
+    if (tool === "eraser" || penEraserHeld(e.nativeEvent, nativePenButtonHeld())) { g.mode = "erase"; itemsRef.current = eraseObjects(g.before, { ...p, p: .5, t: 0 }, { ...p, p: .5, t: 0 }, eraserSize / 2, partial); showPreview(itemsRef.current); return; }
     if (tool === "cover") { g.mode = "create"; g.object = { id: uid(), kind: "cover", points: [], color: "#6366f1", width: 1, opacity: 1, style: "pen", pressure: 0, order: Date.now(), x: p.x, y: p.y, w: 120, h: 60 }; showPreview([...g.before, g.object]); return; }
     if (tool === "lasso") { const hit = hitObject(p, e.target); if (hit && selected.includes(hit.id)) { g.mode = "move"; g.ids = new Set(selected); } else { g.mode = "lasso"; g.polygon = [{ ...p, p: .5, t: 0 }]; setSelected([]); } return; }
     if (tool === "shape" || tool === "text") { g.mode = "create"; g.object = makeCanvasObject(tool === "text" ? "text" : shape, p, style); setSelected([]); showPreview([...g.before, g.object]); return; }
@@ -210,7 +210,7 @@ export default function InfiniteCanvas({ objects, onChange, pens, storageKey, st
       for (const event of events.length ? events : [e.nativeEvent]) { const pt: Point = { ...worldPoint(cameraRef.current, point(event)), p: event.pressure || .5, t: event.timeStamp }; const last = g.object.points.at(-1)!; if (Math.hypot(pt.x - last.x, pt.y - last.y) < .25 / cameraRef.current.scale) continue; g.object.points.push(pt); drawSegment(ctx, themedInk(g.object), last, pt); } return;
     }
     if (g.mode === "lasso") { const pt = { ...p, p: .5, t: 0 }; g.polygon = rectangularLasso ? [{ ...g.start, p: .5, t: 0 }, { x: p.x, y: g.start.y, p: .5, t: 0 }, pt, { x: g.start.x, y: p.y, p: .5, t: 0 }] : [...(g.polygon ?? []), pt]; setLasso(g.polygon); return; }
-    if (g.mode === "erase") { const from = { ...g.start, p: .5, t: 0 }, to = { ...p, p: .5, t: 0 }; showPreview(eraseObjects(itemsRef.current, from, to, eraserSize, partial)); g.start = p; return; }
+    if (g.mode === "erase") { const from = { ...g.start, p: .5, t: 0 }, to = { ...p, p: .5, t: 0 }; showPreview(eraseObjects(itemsRef.current, from, to, eraserSize / 2, partial)); g.start = p; return; }
     if (g.mode === "create" && g.object && g.moved) { const w = Math.max(40, Math.abs(dx)), h = e.shiftKey ? w : Math.max(32, Math.abs(dy)); g.object = { ...g.object, x: dx < 0 ? g.start.x - w : g.start.x, y: dy < 0 ? g.start.y - h : g.start.y, w, h }; showPreview([...g.before, g.object]); return; }
     if (g.mode === "connect" && g.object) {
       const s = g.object.board ?? {}, found = snapAnchor(g.before, p, cameraRef.current.scale, g.endpoint === "start" ? s.to?.id : s.from?.id);

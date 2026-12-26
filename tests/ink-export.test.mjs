@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
+import { loadImage, createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { PDFDocument, degrees, rgb } from "pdf-lib";
 const nodeRequire = createRequire(import.meta.url);
 globalThis.DOMMatrix = DOMMatrix; globalThis.ImageData = ImageData; globalThis.Path2D = Path2D;
@@ -80,4 +80,36 @@ test("fountain ribbons taper continuously and apply opacity once across joins", 
     previous = height;
     assert.ok(Math.abs(ctx.getImageData(x, 40, 1, 1).data[3] - 128) <= 1);
   }
+});
+
+test("whiteboard PNG covers the entire page with opaque white and includes protected ink", async () => {
+  const ink = { ...model.STARTER_PENS[0], kind: "stroke", eraseProtected: true, width: 8, order: 1,
+    points: [{ x: 2450, y: 1550, p: .5, t: 0 }, { x: 2550, y: 1550, p: .5, t: 1 }] };
+  const blob = await renderer.whiteboardPng([ink], { ...model.WHITEBOARD_PAPER, color: "#333333" }, true);
+  assert.equal(blob.type, "image/png");
+  const image = await loadImage(Buffer.from(await blob.arrayBuffer()));
+  const scale = image.width / model.WHITEBOARD_PAPER.width;
+  assert.equal(image.height, Math.ceil(model.WHITEBOARD_PAPER.height * scale));
+  const ctx = createCanvas(image.width, image.height).getContext("2d");
+  ctx.drawImage(image, 0, 0);
+  const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
+  assert.deepEqual(pixel(0, 0), [255, 255, 255, 255]);
+  assert.deepEqual(pixel(image.width - 1, image.height - 1), [255, 255, 255, 255]);
+  assert.ok(pixel(Math.floor(2500 * scale), Math.floor(1550 * scale))[0] < 90);
+});
+
+test("web sharing sends a PNG file and explains the fallback when unsupported", async t => {
+  const { shareWhiteboard } = load("note-pdf", { "./ink-service": {}, "./ink-renderer": renderer, "@capacitor/core": { Capacitor: { getPlatform: () => "web" } } });
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => Object.defineProperty(globalThis, "navigator", descriptor));
+  let received;
+  const web = { canShare: () => true, share: ({ files }) => { received = files[0]; } };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: web });
+  const blob = new Blob(["png"], { type: "image/png" });
+  await shareWhiteboard(blob, "Whiteboard.png");
+  assert.equal(received.name, "Whiteboard.png");
+  assert.equal(received.type, "image/png");
+  assert.equal(await received.text(), "png");
+  web.canShare = () => false;
+  await assert.rejects(shareWhiteboard(blob, "Whiteboard.png"), /Download the PNG/);
 });

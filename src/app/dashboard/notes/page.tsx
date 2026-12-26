@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { sizeNoteEditor } from "@/lib/notes-editor-sizing";
 import {
@@ -64,6 +65,7 @@ import {
   type PdfExportMode,
 } from "@/lib/note-pdf-export";
 import { loadNoteKinds, noteKind, noteKindIcon, type NoteKind } from "@/lib/note-kind";
+import { trackNewNote } from "@/lib/ink-service";
 
 type EditorMode = "write" | "preview";
 type MenuAnchor = { left: number; top: number };
@@ -656,7 +658,7 @@ export default function NotesPage() {
       setSelectedFolderId(notebookId);
       setSelectedNoteId(noteId);
       setExpandedIds(new Set([notebookId]));
-      void Promise.all([saveNoteFolder(notebook), saveMarkdownNote(welcomeNote)]).catch(() => setSaveState("error"));
+      void Promise.all([saveNoteFolder(notebook), trackNewNote(noteId, saveMarkdownNote(welcomeNote))]).catch(() => setSaveState("error"));
     });
   }, [folders.length, foldersLoaded, notesLoaded, user]);
 
@@ -883,7 +885,7 @@ export default function NotesPage() {
     setSelectedFolderId(destination.id);
     setExpandedIds((current) => new Set(current).add(destination.id));
     setEditorMode("write");
-    void saveMarkdownNote(note).then(() => clearNoteDraft(note.userId, note.id, note.updatedAt)).catch(() => setSaveState("error"));
+    void trackNewNote(note.id, saveMarkdownNote(note)).then(() => clearNoteDraft(note.userId, note.id, note.updatedAt)).catch(() => setSaveState("error"));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".notes-title-input")?.select());
   };
 
@@ -1444,6 +1446,9 @@ export default function NotesPage() {
           <button type="button" onClick={createNotebook} title="New notebook">{icon("create_new_folder", 19)}<span>Notebook</span></button>
           <button type="button" onClick={createSubfolder} disabled={!activeFolder || activeFolderIsArchived} title="New subfolder">{icon("folder_copy", 19)}<span>Subfolder</span></button>
         </div>
+        <Link href="/dashboard/notes/canvas" prefetch={false} className="notes-local-pdfs">
+          {icon("lock", 16)} Canvas PDFs <span>Local only</span>
+        </Link>
       </div>
       <div className="notes-tree" onScroll={() => { if (folderMenu) setFolderMenu(null); }}>
         {sidebarQuery ? <div className="notes-sidebar-results">

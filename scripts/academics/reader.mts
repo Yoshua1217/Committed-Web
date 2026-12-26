@@ -1,6 +1,6 @@
 import { parse } from "node-html-parser";
 import { indexLimit, type Assignment, type Course, type Material, type Snapshot } from "../../src/lib/academics.ts";
-import { extractText } from "./extract.mts";
+import { extractText, pdfPages } from "./extract.mts";
 import { canvasHttp, LocalError, row, type JsonRow } from "./http.mts";
 
 type Http = ReturnType<typeof canvasHttp>;
@@ -95,6 +95,7 @@ async function materials(course: Course, list: Http["list"]) {
     const key = id(f.id);
     files.set(key, {
       id: "file-" + key, fileId: key, title: text(f.display_name) || text(f.filename) || "Untitled file",
+      ...(fileType(f) === "PDF" && text(f.filename) ? { filename: text(f.filename) } : {}),
       type: fileType(f), module: "", updated: iso(f.updated_at), size: num(f.size),
     });
   }
@@ -221,22 +222,31 @@ async function activeEnrollments(http: Http, owner: string) {
 }
 
 export function canvasSource(secret: string, request: typeof fetch = fetch) {
+  async function fetchMaterial(owner: string, courseId: string, material: Material) {
+    const limit = indexLimit(material);
+    if (!limit || !material.fileId || !material.size || material.size > limit) throw new LocalError("file");
+    const http = canvasHttp(secret, request);
+    if (!(await activeEnrollments(http, owner)).has(courseId)) throw new LocalError("access");
+    const f = await http.metadata(courseId, material.fileId);
+    if (!visible(f) || f.hidden === true || f.locked === true || id(f.id) !== material.fileId ||
+        (f.course_id != null && id(f.course_id) !== courseId)) throw new LocalError("access");
+    const mime = material.type === "PDF" ? "application/pdf" : "text/plain";
+    if (f["content-type"] !== mime || num(f.size) !== material.size || (material.filename && material.filename !== text(f.filename)) ||
+        iso(f.updated_at) !== material.updated || (text(f.display_name) || text(f.filename)) !== material.title) {
+      throw new LocalError("changed");
+    }
+    const bytes = await http.download(f.url, courseId, material.fileId, mime, material.size);
+    return { bytes, mime };
+  }
   return {
     identify: async () => id((await canvasHttp(secret, request).profile()).id),
+    async pdf(owner: string, courseId: string, material: Material) {
+      if (material.type !== "PDF") throw new LocalError("file");
+      const { bytes } = await fetchMaterial(owner, courseId, material);
+      return { bytes, pages: await pdfPages(bytes) };
+    },
     async index(owner: string, courseId: string, material: Material) {
-      const limit = indexLimit(material);
-      if (!limit || !material.fileId || !material.size || material.size > limit) throw new LocalError("file");
-      const http = canvasHttp(secret, request);
-      if (!(await activeEnrollments(http, owner)).has(courseId)) throw new LocalError("access");
-      const f = await http.metadata(courseId, material.fileId);
-      if (!visible(f) || f.hidden === true || f.locked === true || id(f.id) !== material.fileId ||
-          (f.course_id != null && id(f.course_id) !== courseId)) throw new LocalError("access");
-      const mime = material.type === "PDF" ? "application/pdf" : "text/plain";
-      if (f["content-type"] !== mime || num(f.size) !== material.size ||
-          iso(f.updated_at) !== material.updated || (text(f.display_name) || text(f.filename)) !== material.title) {
-        throw new LocalError("changed");
-      }
-      const bytes = await http.download(f.url, courseId, material.fileId, mime, material.size);
+      const { bytes, mime } = await fetchMaterial(owner, courseId, material);
       const result = await extractText(bytes, mime);
       const content = text(result.text, 80000);
       if (!content || content.includes(secret)) throw new LocalError("extraction");

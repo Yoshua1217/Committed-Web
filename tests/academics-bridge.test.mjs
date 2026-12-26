@@ -13,6 +13,9 @@ import { clearCache, loadCache, reconcile, saveCache } from "../scripts/academic
 import { mockCanvas } from "../scripts/academics/mock.mts";
 import { canvasSource } from "../scripts/academics/reader.mts";
 import { startBridge } from "../scripts/academics/server.mts";
+import { privateNotebook } from "../scripts/academics/notebook.mts";
+import { checkLocalApp } from "../scripts/academics/launcher.mts";
+import { safePdfName } from "../src/lib/academics-pdf.ts";
 import { sqliteStore, windowsProtect } from "../scripts/academics/sqlite.mjs";
 
 const profile = "a".repeat(64);
@@ -81,12 +84,18 @@ test("on-disk SQLite survives restart and retains no readable academic content",
     const data = sample();
     db = sqliteStore(false);
     saveCache(db, profile, owner, data);
+    assert.equal(db.writePrivate(profile, [
+      { slot: "contents", revision: 0, data: [{ filename: "Fictional-Lecture.pdf" }] },
+      { slot: "sample/1", revision: 0, data: [{ text: "PRIVATE-SYNTHETIC-ANNOTATION" }] },
+    ]), "saved");
     db.close();
     db = undefined;
     const bytes = readFileSync(database);
     assert.ok(bytes.includes("SQLite format 3"));
-    for (const field of ["CMPUT 201", "Valgrind", "syncedAt", "reported", "Lab 4"]) assert.ok(!bytes.includes(field));
+    for (const field of ["CMPUT 201", "Valgrind", "syncedAt", "reported", "Lab 4", "Fictional-Lecture", "PRIVATE-SYNTHETIC"]) assert.ok(!bytes.includes(field));
     db = sqliteStore(false);
+    assert.deepEqual(db.readPrivate(profile, "sample/1"), { revision: 1, data: [{ text: "PRIVATE-SYNTHETIC-ANNOTATION" }] });
+    assert.equal(db.readPrivate(other, "sample/1"), null);
     assert.deepEqual(loadCache(db, profile, owner).snapshot, data);
     clearCache(db, profile);
     assert.equal(loadCache(db, profile, null), null);
@@ -124,7 +133,7 @@ test("bridge verifies Host, exact Origin, method, route, content type and accoun
   const { send, base } = await service(t, "mock", sqliteStore(true), {
     identify: async () => { calls++; return owner; },
   });
-  for (const Origin of ["null", "", "https://localhost:3000", "http://localhost:3000.invalid", "https://outside.invalid"]) {
+  for (const Origin of ["null", "", "https://localhost:3000", "http://localhost:3000.invalid", "https://outside.invalid", "https://yoshua1217.github.io"]) {
     const res = await send("/pair", undefined, {}, { Origin });
     assert.equal(res.status, 403);
     assert.equal(res.headers.get("access-control-allow-origin"), null);
@@ -267,9 +276,115 @@ test("concurrent operations and idle sessions are rejected", async t => {
 });
 
 test("academics browser code stays independent of Canvas credentials, cloud writes and AI", () => {
-  const files = ["page.tsx", "use-academics.ts", "connection.tsx", "ui.tsx", "coursework.tsx", "calendar.tsx", "library.tsx", "overview.tsx", "study-preview.tsx"];
+  const files = ["page.tsx", "use-academics.ts", "connection.tsx", "ui.tsx", "coursework.tsx", "calendar.tsx", "library.tsx", "overview.tsx", "study-preview.tsx",
+    "grading-import.tsx", "local-notebook.ts", "../notes/canvas/page.tsx", "../notes/canvas/editor.tsx"];
   for (const file of files) {
     const text = readFileSync(new URL("../src/app/dashboard/academics/" + file, import.meta.url), "utf8");
     assert.doesNotMatch(text, /localStorage|sessionStorage|access_token|dangerouslySetInnerHTML|NEXT_PUBLIC_|firebase\/|scripts\/academics|@\/lib\/[^\s"]+-service/);
   }
+});
+
+test("launcher recognizes only the local app and never follows a redirect or forwards credentials", async () => {
+  const html = "<title>Committed</title> /_next/static/ dashboard/academics";
+  const probe = async (url, init) => {
+    assert.equal(url, "http://127.0.0.1:3000/dashboard/academics");
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.headers, undefined);
+    assert.equal(init.method ?? "GET", "GET");
+    return new Response(html, { headers: { "Content-Type": "text/html" } });
+  };
+  assert.equal(await checkLocalApp(probe), "ready");
+  assert.equal(await checkLocalApp(async () => Response.redirect("https://example.invalid")), "other");
+  assert.equal(await checkLocalApp(async () => new Response(html)), "other");
+  assert.equal(await checkLocalApp(async () => new Response("different app", { headers: { "Content-Type": "text/html" } })), "other");
+  assert.equal(await checkLocalApp(async () => { throw new Error("offline", { cause: { code: "ECONNREFUSED" } }); }), "closed");
+});
+
+test("only the verified student and course can open PDFs, and reopening never replaces saved notes", async t => {
+  const secret = randomUUID();
+  const mock = mockCanvas();
+  let downloads = 0;
+  const source = canvasSource(secret, async (url, options) => {
+    assert.equal(options.method, "GET");
+    if (url.pathname.endsWith("/download")) {
+      downloads++;
+      assert.equal(new Headers(options.headers).get("authorization"), null);
+    }
+    return mock(url, options);
+  });
+  const db = sqliteStore(true);
+  const { send } = await service(t, "mock", db, source);
+  const { session } = (await send("/pair")).payload;
+  const { snapshot } = (await send("/sync", session)).payload;
+  const file = snapshot.courses[0].materials[0];
+  const input = { courseId: "101", id: file.id, updated: file.updated };
+  const open = data => send("/notes/open", session, data);
+  assert.equal((await open({ ...input, courseId: "102" })).payload.error, "access");
+  assert.equal((await open({ ...input, id: "file-52" })).payload.error, "file");
+  assert.equal((await open({ ...input, updated: "" })).payload.error, "changed");
+  assert.equal((await send("/notes/open", session, input, { "X-Academics-Profile": other })).status, 401);
+  assert.equal(downloads, 0);
+  const { note } = (await open(input)).payload;
+  assert.equal(note.filename, "Pointers and arrays.pdf");
+  assert.equal(note.pages, 2);
+  assert.equal(note.term, snapshot.courses[0].term);
+  assert.equal(note.fileId, "51");
+  assert.equal(note.module, file.module);
+  assert.equal(note.updated, file.updated);
+  assert.equal((await open(input)).payload.note.id, note.id);
+  assert.equal(downloads, 1);
+  const key = { noteId: note.id, page: 1 };
+  assert.equal((await send("/notes/file", session, { noteId: randomUUID() })).payload.error, "access");
+  assert.equal((await send("/notes/file", session, key, { "X-Academics-Profile": other })).status, 401);
+  assert.equal((await send("/notes/page", session, { ...key, page: 3 })).payload.error, "invalid");
+  const pdf = await send("/notes/file", session, key);
+  assert.match(pdf.headers.get("cache-control"), /no-store/);
+  assert.equal(Buffer.from(pdf.payload.pdf, "base64").length, note.size);
+  assert.equal(Buffer.from(pdf.payload.pdf, "base64").subarray(0, 5).toString(), "%PDF-");
+  const object = { id: randomUUID(), kind: "stroke", points: [{ x: 30, y: 45, p: .5, t: 10 }],
+    color: "#2155aa", width: 2, opacity: 1, pressure: .2, style: "pen", order: 1 };
+  const save = (items, revision = 0) => send("/notes/save", session, { ...key, revision, objects: items });
+  assert.deepEqual((await save([object])).payload, { revision: 1 });
+  assert.equal((await save([])).payload.error, "conflict");
+  for (const invalid of [{ kind: "image" }, { url: "https://outside.invalid/" }, { points: [] }, { color: "red" }]) {
+    assert.equal((await save([{ ...object, ...invalid }], 1)).payload.error, "annotation");
+  }
+  const saved = { revision: 1, objects: [object] };
+  assert.deepEqual((await send("/notes/page", session, key)).payload, saved);
+  assert.deepEqual((await send("/notes/page", session, { ...key, page: 2 })).payload.objects, []);
+  const ctx = { account: profile, owner, snapshot, source: null, beforeDownload: () => assert.fail("offline fetch") };
+  const offline = privateNotebook(db);
+  assert.equal((await offline("/notes/open", input, ctx)).note.id, note.id);
+  assert.equal((await offline("/notes/file", key, ctx)).pdf, pdf.payload.pdf);
+  assert.deepEqual(await offline("/notes/page", key, ctx), saved);
+  assert.deepEqual(await offline("/notes/list", {}, { ...ctx, owner: "999" }), { notes: [] });
+  await assert.rejects(offline("/notes/file", key, { ...ctx, owner: "999" }), { code: "access" });
+  await assert.rejects(offline("/notes/page", key, { ...ctx, account: other }), { code: "access" });
+  await assert.rejects(offline("/notes/open", input, { ...ctx, snapshot: null }), { code: "access" });
+  const second = snapshot.courses[1].materials.find(f => f.type === "PDF");
+  await assert.rejects(offline("/notes/open", { courseId: "102", id: second.id, updated: second.updated }, ctx), { code: "uncached" });
+  assert.equal((await send("/clear", session, { confirm: "clear-local-cache" })).status, 200);
+  assert.deepEqual((await send("/notes/list", session)).payload.notes, [note]);
+  assert.deepEqual(await privateNotebook(db)("/notes/page", key, { ...ctx, owner: "", snapshot: null }), saved);
+  assert.equal((await send("/notes/open", session, input)).payload.error, "access");
+  assert.equal(downloads, 1);
+  for (const value of [secret, session]) assert.ok(!JSON.stringify(db.readPrivate(profile, "contents")).includes(value));
+});
+
+test("PDF names are display-safe, and a stale transaction rolls back the entire new version", () => {
+  assert.equal(safePdfName("../CON.pdf"), "_CON.pdf");
+  assert.equal(safePdfName("a/Unit 2 — Original.PDF"), "Unit 2 — Original.PDF");
+  assert.equal(safePdfName("c:\\other\\a:b?\u202e.pdf"), "a_b__.pdf");
+  assert.ok(safePdfName("z".repeat(300)).length <= 160);
+  const db = sqliteStore(true);
+  try {
+    assert.equal(db.writePrivate(profile, [{ slot: "doc", revision: 0, data: "first" }]), "saved");
+    assert.equal(db.writePrivate(profile, [
+      { slot: "contents", revision: 0, data: ["new"] },
+      { slot: "doc", revision: 0, data: "replacement" },
+    ]), "conflict");
+    assert.equal(db.readPrivate(profile, "contents"), null);
+    assert.equal(db.readPrivate(profile, "doc").data, "first");
+  } finally { db.close(); }
 });

@@ -5,6 +5,7 @@ import { canvasSource } from "./reader.mts";
 import { startBridge } from "./server.mts";
 import { sqliteStore } from "./sqlite.mjs";
 import { mockCanvas } from "./mock.mts";
+import { openLocalSetup, prepareLocalApp } from "./launcher.mts";
 
 // Never accept a token through arguments, environment, redirected input or the
 // web page. Raw TTY input avoids echo and shell history. No token is persisted.
@@ -44,7 +45,8 @@ async function readPrivateToken() {
 async function main() {
   const mode = process.argv[2];
   const interactive = process.argv.length === 4 && process.argv[3] === "--inspect";
-  if ((process.argv.length !== 3 && !interactive) || !(mode === "live" || mode === "mock" || mode === "offline") ||
+  const start = process.argv.length === 4 && process.argv[3] === "--start";
+  if ((process.argv.length !== 3 && !interactive && !start) || !(mode === "live" || mode === "mock" || mode === "offline") ||
       !stdout.isTTY || !stdin.isTTY) {
     console.error("Use npm run academics:mock, academics:offline or academics:live in a private terminal. Optional flag --inspect.");
     process.exitCode = 1;
@@ -55,6 +57,20 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (start) {
+    try {
+      await prepareLocalApp();
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : "Check the local Committed app and try again.");
+      process.exitCode = 1;
+      return;
+    }
+  }
+  if (mode === "live") {
+    stdout.write("For your own permitted development test, check Canvas > Account > Settings > Approved Integrations.\n");
+    stdout.write("If New Access Token is missing or permission is unclear, stop here and ask UAlberta Canvas support.\n");
+    stdout.write("Never share a token or put it in a browser form, chat, file or command. Only the AC- pairing code goes into Committed.\n");
+  }
   const source = mode === "mock" ? canvasSource(randomBytes(32).toString("hex"), mockCanvas()) :
     mode === "live" ? canvasSource(await readPrivateToken()) : null;
   const db = sqliteStore(mode === "mock");
@@ -64,6 +80,7 @@ async function main() {
     stdout.write("Open http://localhost:3000/dashboard/academics and choose Connect Canvas.\n");
     stdout.write(`One-time local pairing code (10 minutes): ${code}\n`);
     stdout.write("Keep this window private. Disconnect or press Ctrl+C to stop. Idle timeout: 30 minutes.\n");
+    if (start) openLocalSetup(mode);
     if (interactive) {
       const terminal = createInterface({ input: stdin, output: stdout, historySize: 0, prompt: "academics> " });
       stdout.write("Read-only queries use this window after pairing. Type help for commands.\n");

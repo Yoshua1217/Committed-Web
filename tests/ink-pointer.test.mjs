@@ -47,11 +47,13 @@ function fixture(tool = "pen", raw = false, buttonEraser = "eraser", deferred = 
   const scope = {
     ...model, ...pointer,
     nativePenButtonHeld: () => nativeHeld,
+    requestAnimationFrame: callback => { scope.frame = callback; return 1; },
+    cancelAnimationFrame: () => { scope.frame = null; },
     diagramLayer: ref({ style: {} }), viewportRef: ref(viewport), liveRef: ref(canvas), settledRef: ref(canvas), cursorRef: ref({ style: {} }),
     latest: ref(options), view: ref({ x: 0, y: 0, scale: 1 }), repaint: ref(noop),
     gestureActive: ref(false), refreshResolution: ref(noop), documentViewRef: ref(null), fitMode: ref("auto"),
     setZoomOpen: noop, setZoomLabel: noop, applyView: noop, zoom: noop,
-    drawObject: noop, drawObjects: noop, drawSegment: noop, snapPdfHighlight: stroke => stroke,
+    drawObject: noop, drawObjects: () => { scope.paints = (scope.paints ?? 0) + 1; }, drawSegment: noop, snapPdfHighlight: stroke => stroke,
     window: { ...(raw ? { onpointerrawupdate: null } : {}),
       addEventListener: (name, handler) => windowHandlers.set(name, handler),
       removeEventListener: name => windowHandlers.delete(name),
@@ -284,5 +286,151 @@ test("zero-pressure pen hover cannot erase even with a stale contact bit", () =>
     f.send("pointermove", 100, 1, { pressure: 0 });
     f.send("pointerup", 100, 0);
     assert.equal(f.options.objects.length, 1);
+  } finally { f.cleanup(); }
+});
+
+for (const tool of ["eraser", "whiteboard-eraser"]) test(tool + " leaves protected ink under new writing intact", () => {
+  const f = fixture(tool, false, "whiteboard-eraser");
+  try {
+    const base = { id: "base", kind: "stroke", points: [{ x: 100, y: 100, p: .5, t: 0 }], width: 2, eraseProtected: true };
+    f.options.objects = [base, { ...base, id: "overlay", eraseProtected: false }];
+    f.send("pointerdown", 50, 1, { button: 0 });
+    f.send("pointermove", 150, 1);
+    f.send("pointerup", 150, 0);
+    assert.deepEqual(f.options.objects, [base]);
+  } finally { f.cleanup(); }
+});
+
+test("a protected lasso fragment and image survive reset, unprotect and undo work", () => {
+  const point = (x, y) => ({ x, y, p: .5, t: 0 });
+  const stroke = { id: "line", kind: "stroke", width: 2, points: [point(0, 10), point(100, 10)] };
+  const { objects, selected } = model.lassoObjects([stroke], [point(30, 0), point(70, 0), point(70, 20), point(30, 20)]);
+  assert.equal(selected.length, 1);
+  assert.equal(objects.length, 3);
+  const board = objects.map(o => selected.includes(o.id) ? { ...o, eraseProtected: true } : o);
+  board.push({ kind: "image", id: "diagram", eraseProtected: true });
+  const remaining = model.clearWhiteboard(board);
+  assert.deepEqual(remaining.map(o => o.id), [...selected, "diagram"]);
+  const { InkHistory } = load("../src/lib/ink-history.ts");
+  const history = new InkHistory();
+  const unlocked = remaining.map(o => ({ ...o, eraseProtected: false }));
+  history.record(remaining, unlocked);
+  assert.deepEqual(model.clearWhiteboard(unlocked), []);
+  assert.deepEqual(model.clearWhiteboard(history.step(unlocked, true)), remaining);
+});
+
+for (const style of ["pen", "pencil", "highlighter", "fountain"]) test(style + " stores the same document widths at every zoom", () => {
+  const f = fixture("pen");
+  try {
+    f.options.pen = { ...f.options.pen, style, width: 3, minWidth: .5, maxWidth: 6 };
+    for (const scale of [.25, .5, 1, 2, 6]) {
+      f.scope.view.current.scale = scale;
+      f.send("pointerdown", 50 * scale, 1, { button: 0 });
+      f.send("pointermove", 100 * scale, 1);
+      f.send("pointerup", 100 * scale, 0);
+      const stroke = f.options.objects.at(-1);
+      assert.equal(stroke.width, 3);
+      if (style === "fountain") assert.deepEqual([stroke.minWidth, stroke.maxWidth], [.5, 6]);
+    }
+    assert.equal(f.options.objects.length, 5);
+  } finally { f.cleanup(); }
+});
+
+for (const buttonTool of ["eraser", "whiteboard-eraser"]) test("regular eraser keeps document diameter with stylus shortcut " + buttonTool, () => {
+  const f = fixture("eraser", false, buttonTool);
+  try {
+    f.options.eraserSize = 20;
+    for (const scale of [.25, .5, 1, 2, 6]) {
+      f.scope.view.current.scale = scale;
+      const y = 100 / scale;
+      f.options.objects = [9, 12].map(offset => ({ id: String(offset), kind: "stroke", width: 1, points: [{ x: 100, y: y + offset }] }));
+      f.send("pointerdown", 100 * scale, 1, { button: 0 });
+      assert.equal(f.scope.cursorRef.current.style.width, 20 * scale + "px");
+      f.send("pointerup", 100 * scale, 0);
+      assert.deepEqual(f.options.objects.map(o => o.id), ["12"]);
+    }
+  } finally { f.cleanup(); }
+});
+
+test("eraser misses neither redraw nor save, hits batch per frame and flush on lift", () => {
+  const f = fixture("eraser", true);
+  try {
+    const strokes = [100, 150, 200].map(x => ({ id: String(x), kind: "stroke", width: 2, points: [{ x, y: 100 }] }));
+    f.options.objects = strokes;
+    let saves = 0;
+    f.options.onChange = objects => { saves++; f.options.objects = objects; };
+    const initial = f.scope.paints;
+    f.send("pointerdown", 5, 1, { button: 0 });
+    f.send("pointermove", 25, 1);
+    f.send("pointerup", 25, 0);
+    assert.equal(saves, 0);
+    assert.equal(f.scope.paints, initial);
+    f.send("pointerdown", 100, 1, { button: 0 });
+    f.send("pointerrawupdate", 150, 1);
+    f.send("pointermove", 150, 1);
+    assert.equal(f.scope.paints, initial);
+    f.scope.frame();
+    assert.equal(f.scope.paints, initial + 1);
+    f.send("pointermove", 200, 1);
+    f.send("pointerup", 200, 0);
+    assert.equal(saves, 1);
+    assert.deepEqual(f.options.objects, []);
+    assert.equal(f.scope.paints, initial + 2);
+    assert.equal(f.scope.frame, null);
+  } finally { f.cleanup(); }
+});
+
+test("a palm landing during pen hover cannot pan the eraser viewport", () => {
+  const f = fixture("eraser");
+  try {
+    const touch = { pointerType: "touch", pointerId: 2, button: 0 };
+    f.send("pointermove", 50, 0);
+    f.send("pointerdown", 60, 1, touch);
+    f.send("pointermove", 160, 1, touch);
+    assert.equal(f.scope.view.current.x, 0);
+    f.options.objects = [{ id: "ink", kind: "stroke", width: 2, points: [{ x: 50, y: 100 }] }];
+    f.send("pointerdown", 50, 1, { button: 0 });
+    f.send("pointerup", 50, 0);
+    assert.deepEqual(f.options.objects, []);
+  } finally { f.cleanup(); }
+});
+
+test("whiteboards require a fresh outward swipe at the boundary and exclude pinch and cancellation", () => {
+  const f = fixture("pen"), directions = [];
+  let left = 200;
+  const scroll = { scrollWidth: 800, clientWidth: 400, getBoundingClientRect: () => ({ left: 0, right: 400 }), get scrollLeft() { return left; }, set scrollLeft(x) { left = Math.min(400, Math.max(0, x)); }, scrollTop: 0 };
+  f.scope.viewportRef.current.closest = selector => selector === ".ink-pdf-scroll" ? scroll : null;
+  f.options.continuous = true;
+  const offsets = [];
+  f.options.onDragBoard = x => offsets.push(x);
+  f.options.onTurnBoard = direction => { if (direction) directions.push(direction); };
+  const touch = (type, x, pointerId = 2) => f.send(type, x, 1, { pointerType: "touch", button: 0, pointerId });
+  try {
+    // A long drag starting at the screen bezel must pan to the edge.
+    touch("pointerdown", 390); touch("pointermove", 30); touch("pointerup", 30);
+    assert.equal(left, 400);
+    assert.deepEqual(offsets, []);
+    assert.deepEqual(directions, []);
+    touch("pointerdown", 40); touch("pointermove", 170); touch("pointermove", 390); touch("pointerup", 390);
+    assert.equal(left, 50);
+    touch("pointerdown", 100); touch("pointermove", 350); touch("pointerup", 350);
+    assert.equal(left, 0);
+    assert.deepEqual(offsets, []);
+    assert.deepEqual(directions, []);
+    left = 400;
+    touch("pointerdown", 300); touch("pointermove", 220); touch("pointerup", 220);
+    assert.deepEqual(directions, []);
+    offsets.length = 0;
+    touch("pointerdown", 300); touch("pointermove", 100);
+    assert.deepEqual(directions, []);
+    touch("pointerup", 100);
+    assert.deepEqual(directions, [1]);
+    assert.deepEqual(offsets, [-200]);
+    left = 0;
+    touch("pointerdown", 100); touch("pointermove", 200); touch("pointercancel", 200);
+    touch("pointerdown", 100); touch("pointerdown", 200, 3); touch("pointerup", 200, 3); touch("pointerup", 300);
+    assert.deepEqual(directions, [1]);
+    touch("pointerdown", 100); touch("pointermove", 200); touch("pointerup", 200);
+    assert.deepEqual(directions, [1, -1]);
   } finally { f.cleanup(); }
 });

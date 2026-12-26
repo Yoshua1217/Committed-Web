@@ -1,5 +1,5 @@
 import { db, storage } from "./firebase";
-import { collection, doc, onSnapshot, setDoc, getDocs, writeBatch, deleteDoc } from "firebase/firestore";
+import { collection, doc, onSnapshot, setDoc, getDocs, getDocsFromCache, writeBatch, deleteDoc } from "firebase/firestore";
 import { deleteObject, getBlob, listAll, ref, uploadBytesResumable } from "firebase/storage";
 import { Course, DEFAULT_INK_PREFERENCES, InkObject, InkPage, InkPreferences, NoteSurface, uid } from "./ink-model";
 import { removeWorkspaceDrafts } from "./notes-local-drafts";
@@ -7,10 +7,29 @@ import { removeWorkspaceDrafts } from "./notes-local-drafts";
 export const surfacePath = (noteId: string) => `notes/${noteId}/surfaces`;
 export const pagePath = (noteId: string, surfaceId: string) => `${surfacePath(noteId)}/${surfaceId}/pages`;
 export const objectPath = (noteId: string, surfaceId: string, pageId: string) => `${pagePath(noteId, surfaceId)}/${pageId}/objects`;
+
+// The permission check for a surface reads its parent note. A brand new
+// note may exist only in the local write queue. Keep editing offline, and
+// attach server listeners only after Firestore acknowledges that parent.
+const creating = new Map<string, Promise<void>>();
+export function trackNewNote(id: string, firstSave: Promise<void>) {
+  creating.set(id, firstSave);
+  const release = () => { if (creating.get(id) === firstSave) creating.delete(id); };
+  void firstSave.then(release, release);
+  return firstSave;
+}
+
+function pendingParent(path: string) {
+  return path.startsWith("notes/") ? creating.get(path.split("/")[1]) : undefined;
+}
+
 export function listenInk<T>(path: string, callback: (values: T[], pending: boolean, cached: boolean) => void, error: (e: Error) => void) {
   const values = new Map<string, T>();
   let stopped = false, retry: ReturnType<typeof setTimeout> | undefined, unsubscribe = () => {};
-  const listen = () => { let first = true; unsubscribe = onSnapshot(collection(db, path), { includeMetadataChanges: true }, snapshot => {
+  const parent = pendingParent(path);
+  const listen = () => { let first = true; unsubscribe = onSnapshot(collection(db, path), {
+    includeMetadataChanges: true, source: pendingParent(path) ? "cache" : "default",
+  }, snapshot => {
     // Preserve object identities for unchanged strokes. A metadata acknowledgement
     // must not make a page with thousands of strokes redraw from scratch.
     if (first) { const ids = new Set(snapshot.docs.map(d => d.id)); for (const id of values.keys()) if (!ids.has(id)) values.delete(id); first = false; }
@@ -21,10 +40,19 @@ export function listenInk<T>(path: string, callback: (values: T[], pending: bool
     callback([...values.values()], snapshot.metadata.hasPendingWrites, snapshot.metadata.fromCache);
   }, e => { error(e); if (!stopped) retry = setTimeout(listen, 2000); }); };
   listen();
+  if (parent) void parent.then(() => {
+    if (stopped) return;
+    clearTimeout(retry);
+    unsubscribe();
+    listen();
+  }, reason => { if (!stopped) error(reason); });
   return () => { stopped = true; clearTimeout(retry); unsubscribe(); };
 }
 export function saveInk<T extends { id: string }>(path: string, value: T) { return setDoc(doc(db, path, value.id), JSON.parse(JSON.stringify(value)), { merge: true }); }
-export async function readInk<T>(path: string): Promise<T[]> { return (await getDocs(collection(db, path))).docs.map(d => ({ ...d.data(), id: d.id }) as T); }
+export async function readInk<T>(path: string): Promise<T[]> {
+  const read = pendingParent(path) ? getDocsFromCache : getDocs;
+  return (await read(collection(db, path))).docs.map(d => ({ ...d.data(), id: d.id }) as T);
+}
 /** Only changed objects are written. Two devices adding ink never replace the page. */
 export async function saveInkChanges(path: string, before: InkObject[], after: InkObject[]) {
   const previous = new Map(before.map(o => [o.id, o])); const next = new Map(after.map(o => [o.id, o]));
