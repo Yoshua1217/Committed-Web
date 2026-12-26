@@ -41,7 +41,13 @@ export function habitDay(habits: Habit[], completions: HabitCompletion[], date: 
   const completionMap = new Map(completions.filter((item) => item.date === date).map((item) => [item.habitId, item]));
   const scheduled = habits.flatMap((habit) => {
     const version = habitForDate(habit, date);
-    return version && (scheduledOn(version, date) || completionMap.get(habit.id)?.completed || completionMap.get(habit.id)?.includedInDay) ? [version] : [];
+    if (!version) return [];
+    const record = completionMap.get(habit.id);
+    // Earlier checkbox toggles wrote includedInDay=false even when undoing a
+    // completed, off-schedule habit. Recover today's row without changing history.
+    const uncheckedToday = version.completionType === "checkbox" && record?.completed === false
+      && record.manualHistoryEdit === false && date === localDateString();
+    return scheduledOn(version, date) || record?.completed || record?.includedInDay || uncheckedToday ? [version] : [];
   });
   const progress = scheduled.reduce((sum, habit) => sum + habitProgress(habit, completionMap.get(habit.id)), 0);
   return {

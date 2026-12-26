@@ -1,10 +1,12 @@
 "use client";
+import { daily } from "@/lib/bible";
+import { useJournal } from "@/lib/bible-service";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import type { Habit, HabitCompletion, Bucket, Goal, ScheduledCheckIn, Task } from "@/lib/types";
+import type { Habit, HabitCompletion, Bucket, Goal, Task } from "@/lib/types";
 import { subscribeToHabits, subscribeToCompletionsForDate } from "@/lib/habits-service";
 import { subscribeToBuckets } from "@/lib/buckets-service";
 import { subscribeToGoals } from "@/lib/goals-service";
@@ -14,21 +16,21 @@ import { homeTasks, recentHomeNotes } from "@/lib/home-dashboard";
 import { habitDay } from "@/lib/habit-history";
 import { useToday } from "@/lib/use-today";
 import { formatEffort } from "@/lib/task-planning";
-import { resolveScheduledCheckIn, subscribeToScheduledCheckIns } from "@/lib/scheduled-checkins-service";
 import TodayHabitsSidebar from "@/components/today-habits-sidebar";
 import HomeWorkout from "@/components/home-workout";
+import HomeBible from "@/components/home-bible";
 import HomeTrainingWeekCard from "@/components/home-training-week-card";
 import HomeEvents from "@/components/home-events";
 import IdeaCapture from "@/components/idea-capture";
 import ProgressCard from "@/components/progress-card";
 import MaterialIcon from "@/components/material-icon";
-import ScheduledCheckInPopup from "@/components/scheduled-checkin-popup";
 import TaskEditModal from "@/components/task-edit-modal";
 import TaskDetailsModal from "@/components/task-details-modal";
 import styles from "./home.module.css";
 
 export default function DashboardHome() {
   const { user } = useAuth();
+  const { journal } = useJournal(user?.uid);
   const router = useRouter();
   const today = useToday();
   const [habits, setHabits] = useState<Habit[]>([]);
@@ -50,8 +52,6 @@ export default function DashboardHome() {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskModal, setTaskModal] = useState(false);
-  const [scheduledCheckIns, setScheduledCheckIns] = useState<ScheduledCheckIn[]>([]);
-  const [clock, setClock] = useState(() => Date.now());
   const [workoutSchedule, setWorkoutSchedule] = useState({ today: "", empty: false });
 
   useEffect(() => {
@@ -61,7 +61,6 @@ export default function DashboardHome() {
       subscribeToBuckets(user.uid, setBuckets), subscribeToGoals(user.uid, setGoals),
       subscribeToMarkdownNotes(user.uid, (items) => { setNotes(items); setLoaded((state) => ({ ...state, notes: true })); }),
       subscribeToNoteFolders(user.uid, (items) => { setFolders(items); setLoaded((state) => ({ ...state, folders: true })); }),
-      subscribeToScheduledCheckIns(user.uid, setScheduledCheckIns),
     ];
     return () => unsubs.forEach((unsubscribe) => unsubscribe());
   }, [user]);
@@ -73,19 +72,13 @@ export default function DashboardHome() {
     if (!user) return;
     return subscribeToTasks(user.uid, (items) => { setTasks(items); setTaskError(""); setLoaded((state) => ({ ...state, tasks: true })); }, false, () => setTaskError("Tasks couldn’t load. Please try again."));
   }, [user, retry]);
-  useEffect(() => {
-    const refresh = () => setClock(Date.now());
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, []);
 
   const grouped = homeTasks(tasks, today);
   const archivedNotebookIds = new Set(folders.filter((folder) => folder.kind === "notebook" && folder.archived).map((folder) => folder.id));
   const recentNotes = recentHomeNotes(notes.filter((note) => !archivedNotebookIds.has(note.notebookId)));
   const day = habitDay(habits, completions, today);
+  const bible = daily(journal, today);
   const habitsReady = loaded.habits && loaded.completions;
-  const dueCheckIns = scheduledCheckIns.filter((item) => item.status === "pending" && item.dueAt <= clock);
   const displayName = user?.displayName?.split(" ")[0] || user?.email?.split("@")[0] || "there";
 
   async function toggleTask(task: Task, undo = false) {
@@ -120,7 +113,8 @@ export default function DashboardHome() {
     <header className={styles.header}><div><p className={styles.eyebrow}>{new Date(`${today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p><h1>Your day, {displayName}.</h1></div></header>
     <div className={styles.layout}>
       <div className={styles.main}>
-        {habitsReady ? <ProgressCard totalScheduled={day.scheduled} progressValue={day.progress} /> : <p className={styles.empty} role="status">Loading today’s progress…</p>}
+        {habitsReady ? <ProgressCard totalScheduled={day.scheduled + bible.scheduled} progressValue={day.progress + bible.progress} /> : <p className={styles.empty} role="status">Loading today’s progress…</p>}
+        {user && <HomeBible key={`bible-${user.uid}-${today}`} uid={user.uid} journal={journal} today={today} />}
         {user && <HomeWorkout key={`workout-${user.uid}`} userId={user.uid} today={today} onScheduleChange={setWorkoutSchedule} />}
         {workoutSchedule.today === today && workoutSchedule.empty && <div className={styles.restDay}><MaterialIcon name="event_busy" size={20} /><span>No scheduled workouts today.</span></div>}
         <section className={styles.section} aria-labelledby="home-tasks-title">
@@ -153,13 +147,12 @@ export default function DashboardHome() {
           {user && <IdeaCapture userId={user.uid} showToast compact />}
           {user && <HomeTrainingWeekCard key={`training-week-${user.uid}`} userId={user.uid} today={today} />}
         </div>
-        {habitsReady && user ? <TodayHabitsSidebar key={`${user.uid}-${today}`} habits={habits} completions={completions} buckets={buckets} goals={goals} today={today} userId={user.uid} onReorder={setHabits} /> : <p className={styles.meta} role="status">Loading today’s habits…</p>}
+        {habitsReady && user ? <TodayHabitsSidebar key={`${user.uid}-${today}`} habits={habits} completions={completions} buckets={buckets} goals={goals} today={today} userId={user.uid} journal={journal} bible={bible} onReorder={setHabits} /> : <p className={styles.meta} role="status">Loading today’s habits…</p>}
         <Link href="/dashboard/habits" className={styles.link}>Open habits<MaterialIcon name="arrow_forward" size={16} /></Link>
       </div>
     </div>
     <TaskDetailsModal isOpen={!!selectedTask} task={tasks.find((task) => task.id === selectedTask?.id) ?? selectedTask} goals={goals} buckets={buckets} onClose={() => setSelectedTask(null)} onEdit={() => { setEditingTask(tasks.find((task) => task.id === selectedTask?.id) ?? selectedTask); setSelectedTask(null); setTaskModal(true); }} />
     <TaskEditModal isOpen={taskModal} task={editingTask} goals={goals} buckets={buckets} userId={user?.uid ?? ""} nextSortOrder={tasks.length} onClose={() => setTaskModal(false)} onSave={saveTask} />
-    {dueCheckIns.length > 0 && <ScheduledCheckInPopup checkIns={dueCheckIns} onResolve={resolveScheduledCheckIn} />}
   </div>;
 }
 

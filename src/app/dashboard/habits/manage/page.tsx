@@ -1,4 +1,6 @@
 "use client";
+import { daily, readingLabel } from "@/lib/bible";
+import { useJournal } from "@/lib/bible-service";
 
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Image from "next/image";
@@ -200,6 +202,7 @@ export default function ManageHabitsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const today = useToday();
+  const { journal } = useJournal(user?.uid);
   const [allHabits, setAllHabits] = useState<Habit[]>([]);
   const habits = useMemo(() => allHabits.filter((habit) => !habit.deletedOn), [allHabits]);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
@@ -1003,14 +1006,20 @@ export default function ManageHabitsPage() {
             {historyDates.map((dateStr) => {
               const data = dayDataMap[dateStr];
               const isToday = dateStr === historyDates[0];
-              const pct = data?.percentage ?? 0;
-              const hasScheduledHabits = Boolean(data && !data.loading && data.scheduled > 0);
+              const bible = daily(journal, dateStr);
+              const regular = habitDay(allHabits, data?.completions ?? [], dateStr);
+              const total = regular.scheduled + bible.scheduled;
+              const pct = total ? Math.round((regular.progress + bible.progress) / total * 100) : 0;
+              const hasScheduledHabits = Boolean(data && !data.loading && total > 0);
               const completionMap = new Map(data?.completions.map((completion) => [completion.habitId, completion]) ?? []);
-              const dayHabits = hasScheduledHabits
-                ? habitDay(allHabits, data?.completions ?? [], dateStr).habits
-                : [];
-              const completedHabits = dayHabits.filter((habit) => completionMap.get(habit.id)?.completed);
-              const missedHabits = dayHabits.filter((habit) => !completionMap.get(habit.id)?.completed);
+              const dayHabits = hasScheduledHabits ? regular.habits : [];
+              const completedHabits: {id: string; name: string}[] = dayHabits.filter((habit) => completionMap.get(habit.id)?.completed);
+              const missedHabits: {id: string; name: string}[] = dayHabits.filter((habit) => !completionMap.get(habit.id)?.completed);
+              for (const run of bible.runs) {
+                const list = run.due.every(n => run.read.has(n)) ? completedHabits : missedHabits;
+                const label = { id: run.plan.id, name: readingLabel(run.plan, run.due) };
+                list.push(label);
+              }
               const isExpanded = !isToday && expandedDay === dateStr;
 
               return (
@@ -1062,18 +1071,18 @@ export default function ManageHabitsPage() {
                   <button
                     type="button"
                     onClick={() => openDayEditor(dateStr)}
-                    disabled={!hasScheduledHabits}
+                    disabled={!regular.scheduled}
                     className="shrink-0"
                     style={{
                       marginLeft: 12,
                       color: "var(--secondary)",
                       backgroundColor: "transparent",
                       border: "none",
-                      cursor: hasScheduledHabits ? "pointer" : "default",
+                      cursor: regular.scheduled ? "pointer" : "default",
                       padding: "6px 8px",
                       fontSize: 13,
                       fontWeight: 700,
-                      opacity: hasScheduledHabits ? 1 : 0.35,
+                      opacity: regular.scheduled ? 1 : 0.35,
                     }}
                   >
                     Edit

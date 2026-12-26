@@ -37,7 +37,7 @@ export function todayString(): string {
 // Firestore → Habit converter (matches Android's fromFirestoreMap defaults)
 // ---------------------------------------------------------------------------
 
-function habitFromFirestore(data: Record<string, unknown>): Habit {
+export function habitFromFirestore(data: Record<string, unknown>): Habit {
   return {
     id: (data.id as string) ?? "",
     bucketId: (data.bucketId as string) ?? "",
@@ -125,7 +125,7 @@ export function subscribeToCompletionsForDate(
 // CRUD
 // ---------------------------------------------------------------------------
 
-function habitToFirestore(habit: Habit) {
+export function habitToFirestore(habit: Habit) {
   return {
     id: habit.id,
     bucketId: habit.bucketId,
@@ -188,10 +188,14 @@ export async function deleteHabit(habitId: string): Promise<void> {
 export async function saveCompletion(
   completion: HabitCompletion
 ): Promise<void> {
+  await setDoc(doc(db, "habit_completions", completion.id), completionData(completion));
+}
+
+export function completionData(completion: HabitCompletion) {
   assertHabitDayWritable(completion.date);
   const now = new Date();
   const dayEndsAt = completion.dayEndsAt ?? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-  await setDoc(doc(db, "habit_completions", completion.id), {
+  return {
     id: completion.id,
     habitId: completion.habitId,
     date: completion.date,
@@ -204,7 +208,7 @@ export async function saveCompletion(
     dayEndsAt,
     includedInDay: completion.includedInDay ?? false,
     manualHistoryEdit: false,
-  });
+  };
 }
 
 /** Explicit day-editor corrections change completions, never habit definitions. */
@@ -288,6 +292,7 @@ export async function toggleCheckbox(
   const nowCompleted = !wasCompleted;
   const completion = buildCompletion(habit, date, existing, {
     completed: nowCompleted,
+    includedInDay: true,
     completedAt: nowCompleted ? Date.now() : null,
   });
   await saveCompletion(completion);

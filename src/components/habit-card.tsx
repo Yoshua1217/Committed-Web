@@ -9,14 +9,16 @@ function argbToHex(argb: number): string {
 }
 
 interface HabitCardProps {
-  habit: Habit;
+  icon?: React.ReactNode;
+  habit: Habit | { name: string; completionType: "checkbox" };
   completion: HabitCompletion | null;
-  bucket: Bucket | null;
+  bucket: Pick<Bucket, "color" | "iconName"> | null;
   goal: Goal | null;
   streak: StreakInfo | null;
   onToggleCheckbox: () => void;
-  onIncrementCounter: () => void;
-  onAddTimerSeconds: (seconds: number) => void;
+  onIncrementCounter?: () => void;
+  onAddTimerSeconds?: (seconds: number) => void;
+  disabled?: boolean;
   onScheduleCheckIn?: () => void;
   pendingCheckInAt?: number | null;
   completed: boolean;
@@ -38,12 +40,14 @@ function formatTimerGoal(seconds: number): string {
 }
 
 export default function HabitCard({
+  icon,
   habit,
   completion,
   bucket,
   goal,
   streak,
   onToggleCheckbox,
+  disabled = false,
   onIncrementCounter,
   onAddTimerSeconds,
   onScheduleCheckIn,
@@ -79,17 +83,18 @@ export default function HabitCard({
       }}
     >
       <div className="flex items-center gap-3">
-        {/* Bucket icon circle */}
-        <div
-          className="shrink-0 flex items-center justify-center rounded-full"
-          style={{
-            width: 40,
-            height: 40,
-            backgroundColor: bucketColor + "20",
-          }}
-        >
-          <MaterialIcon name={displayIcon} size={22} color={bucketColor} />
-        </div>
+        {icon ?? (
+          <div
+            className="shrink-0 flex items-center justify-center rounded-full"
+            style={{
+              width: 40,
+              height: 40,
+              backgroundColor: bucketColor + "20",
+            }}
+          >
+            <MaterialIcon name={displayIcon} size={22} color={bucketColor} />
+          </div>
+        )}
 
         {/* Name + streak */}
         <div className="flex-1 min-w-0">
@@ -133,6 +138,9 @@ export default function HabitCard({
         {habit.completionType === "checkbox" && (
           <button
             type="button"
+            aria-label={habit.name}
+            aria-pressed={completed}
+            disabled={disabled}
             onClick={(e) => { e.stopPropagation(); onToggleCheckbox(); }}
             className={`shrink-0 flex items-center justify-center rounded-full${completionAnimation === "confirming" ? " habit-checkbox-completing" : ""}`}
             style={{
@@ -140,7 +148,7 @@ export default function HabitCard({
               height: 36,
               border: completed ? "none" : "2px solid var(--border)",
               backgroundColor: completed ? "#4CAF50" : "transparent",
-              cursor: "pointer",
+              cursor: disabled ? "default" : "pointer",
               transition: "all 0.2s ease",
               padding: 0,
             }}
@@ -160,7 +168,7 @@ export default function HabitCard({
             </span>
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); onIncrementCounter(); }}
+              onClick={(e) => { e.stopPropagation(); onIncrementCounter?.(); }}
               className="flex items-center justify-center"
               style={{
                 minWidth: 36,
@@ -189,7 +197,7 @@ export default function HabitCard({
             </span>
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); onAddTimerSeconds(60); }}
+              onClick={(e) => { e.stopPropagation(); onAddTimerSeconds?.(60); }}
               className="flex items-center justify-center"
               style={{
                 minWidth: 36,

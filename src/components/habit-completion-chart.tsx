@@ -1,4 +1,5 @@
 "use client";
+import { daily, type Journal } from "@/lib/bible";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Habit, HabitCompletion } from "@/lib/types";
@@ -44,10 +45,12 @@ function formatDate(date: string, range: Range) {
 
 export default function HabitCompletionChart({
   userId,
+  journal,
   todayCompletions,
   animateTodayChange = false,
 }: {
   userId: string;
+  journal: Journal;
   todayCompletions: HabitCompletion[];
   /** Enables the progress-line motion for check/uncheck actions on the Habits page. */
   animateTodayChange?: boolean;
@@ -83,9 +86,11 @@ export default function HabitCompletionChart({
       day.setDate(today.getDate() - (days - 1 - index));
       const date = toDateString(day);
       const summary = habitDay(habits, completions, date);
-      return { date, label: formatDate(date, range), value: summary.percentage, scheduled: summary.scheduled };
+      const bible = daily(journal, date);
+      const scheduled = summary.scheduled + bible.scheduled;
+      return { date, label: formatDate(date, range), value: scheduled ? Math.round(100 * (summary.progress + bible.progress) / scheduled) : 0, scheduled };
     });
-  }, [habits, history, range, todayCompletions, todayKey]);
+  }, [habits, history, range, todayCompletions, todayKey, journal]);
 
   // Only the live value for today is animated. History loads and range changes
   // update immediately so the graph never replays when the page is opened.

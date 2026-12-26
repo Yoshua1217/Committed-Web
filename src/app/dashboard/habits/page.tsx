@@ -1,4 +1,6 @@
 "use client";
+import { daily } from "@/lib/bible";
+import { useJournal } from "@/lib/bible-service";
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -24,6 +26,7 @@ export default function HabitsPage() {
   const { user } = useAuth();
   const router = useRouter();
   const today = useToday();
+  const { journal } = useJournal(user?.uid);
 
   const [habits, setHabits] = useState<Habit[]>([]);
   const [completions, setCompletions] = useState<HabitCompletion[]>([]);
@@ -57,9 +60,10 @@ export default function HabitsPage() {
     return () => unsubs.forEach((u) => u());
   }, [user, today]);
 
+  const bible = daily(journal, today);
   const day = habitDay(habits, completions, today);
   const scheduledHabits = day.habits;
-  const todayProgress = day.progress;
+  const todayProgress = day.progress + bible.progress;
 
   const handleSaveHabit = async (habit: Habit) => {
     try {
@@ -124,10 +128,10 @@ export default function HabitsPage() {
       <div className="habits-page-grid flex flex-col lg:flex-row gap-8" style={{ alignItems: "flex-start" }}>
         <div className="flex-1 min-w-0">
           <div style={{ marginBottom: 24 }}>
-            <ProgressCard totalScheduled={scheduledHabits.length} progressValue={todayProgress} />
+            <ProgressCard totalScheduled={scheduledHabits.length + bible.scheduled} progressValue={todayProgress} />
           </div>
-          {habits.length > 0 ? (
-            <HabitCompletionChart userId={user?.uid ?? ""} todayCompletions={completions} animateTodayChange />
+          {habits.length > 0 || journal.challenges.length > 0 ? (
+            <HabitCompletionChart userId={user?.uid ?? ""} todayCompletions={completions} journal={journal} animateTodayChange />
           ) : (
             <div className="text-center" style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: 20, padding: 48 }}>
               <p style={{ fontSize: 14, fontWeight: 500, color: "var(--primary)", margin: "0 0 4px" }}>No habits yet</p>
@@ -136,7 +140,7 @@ export default function HabitsPage() {
           )}
         </div>
 
-        <TodayHabitsSidebar habits={habits} completions={completions} buckets={buckets} goals={goals} today={today} userId={user?.uid ?? ""} onReorder={setHabits} />
+        <TodayHabitsSidebar habits={habits} completions={completions} buckets={buckets} goals={goals} today={today} userId={user?.uid ?? ""} journal={journal} bible={bible} onReorder={setHabits} />
       </div>
 
       {/* Edit/Create Modal */}

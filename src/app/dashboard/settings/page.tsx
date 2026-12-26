@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { BrowserReminderSetting } from "@/components/reminder-notifications";
 import { useAuth } from "@/lib/auth-context";
 import { Bucket, Habit, UserSettings } from "@/lib/types";
 import { subscribeToSettings, saveSettings } from "@/lib/settings-service";
@@ -171,7 +172,7 @@ export default function SettingsPage() {
         Settings
       </h1>
 
-      {/* Dark Mode */}
+      {user && <BrowserReminderSetting userId={user.uid} />}
       {user && <CourseSettings userId={user.uid} />}
       <div
         style={{

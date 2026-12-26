@@ -207,3 +207,18 @@ test("unchecking an originally completed off-schedule habit keeps it in the day'
   assert.equal(history.habitDay([original], [saved], saved.date).percentage, 100);
   await assert.rejects(h.service.editHabitCompletion("user-a", "habit-a", "2026-09-09", true), /not part|past date/);
 });
+
+test("today's paused reading checkbox stays available through undo and recheck", async () => {
+  const date = history.localDateString();
+  const habit = base({ createdAt: 1, pausePeriods: [{ startedOn: date, endedOn: null }] });
+  const h = harness([habit]);
+  const original = completion({ date });
+  const undone = await h.service.toggleCheckbox(habit, date, original);
+  assert.equal(undone.includedInDay, true);
+  assert.equal(history.habitDay([habit], [undone], date).scheduled, 1);
+  const oldUndo = { ...undone, includedInDay: false, manualHistoryEdit: false };
+  assert.equal(history.habitDay([habit], [oldUndo], date).scheduled, 1);
+  const rechecked = await h.service.toggleCheckbox(habit, date, oldUndo);
+  assert.equal(history.habitDay([habit], [rechecked], date).percentage, 100);
+  assert.equal(history.habitDay([habit], [], date).scheduled, 0);
+});

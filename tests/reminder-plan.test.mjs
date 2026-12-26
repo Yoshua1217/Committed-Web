@@ -87,3 +87,50 @@ test("subscription errors preserve native reminder inputs instead of publishing 
   assert.equal(failed, 3);
   assert.equal(published, 0);
 });
+
+test("pending check-ins use an absolute instant and disappear after an answer", () => {
+  const item = { id: "habit_1", status: "pending", sourceNameSnapshot: "Walk", dueAt: Date.UTC(2027, 0, 1, 8) };
+  const [rule] = buildReminderPlan([], [], [], [item]);
+  assert.equal(rule.kind, "checkin");
+  assert.equal(module.exports.reminderDueAt(rule, "2026-12-31"), item.dueAt);
+  assert.equal(buildReminderPlan([], [], [], [{ ...item, dueAt: item.dueAt + 60000 }])[0].key, rule.key);
+  for (const status of ["completed", "missed"]) {
+    assert.deepEqual(buildReminderPlan([], [], [], [{ ...item, status }]), []);
+  }
+});
+
+test("browser notifications respect local time, weekdays, pauses and completions", () => {
+  const { reminderDueAt } = module.exports;
+  const [walk, call] = buildReminderPlan([habit], [task], []);
+  const date = "2026-09-07";
+  assert.equal(reminderDueAt(walk, date), new Date(2026, 8, 7, 9, 15).getTime());
+  assert.equal(reminderDueAt(call, date), new Date(2026, 8, 7, 14, 30).getTime());
+  assert.equal(reminderDueAt(walk, "2026-09-08"), null);
+  assert.equal(reminderDueAt({ ...walk, completedDates: [date] }, date), null);
+  assert.equal(reminderDueAt({ ...walk, pauses: [{ startedOn: date, endedOn: null }] }, date), null);
+});
+
+test("asking tomorrow preserves today's habit and credits the confirmed date", async () => {
+  const js = ts.transpileModule(fs.readFileSync(new URL("../src/lib/scheduled-checkins-service.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const service = {};
+  const edits = [];
+  const mocks = {
+    "firebase/firestore": { doc: () => ({}), setDoc: async () => {}, updateDoc: async () => {} },
+    "@/lib/firebase": { db: {} },
+    "@/lib/habits-service": {
+      getCompletionsForDate: async () => [{ id: "partial", habitId: "walk" }],
+      editHabitCompletion: async (...args) => edits.push(args),
+    },
+  };
+  const morning = new Date(2026, 11, 31, 6);
+  class Clock extends Date { static now() { return morning.getTime(); } }
+  new Function("require", "exports", "Date", js)((name) => mocks[name], service, Clock);
+  const item = await service.scheduleHabitCheckIn({ userId: "user", id: "walk", name: "Walk" }, "08:00", true);
+  assert.equal(item.scheduledForDate, "2026-12-31");
+  assert.equal(item.dueAt, new Date(2027, 0, 1, 8).getTime());
+  morning.setTime(item.dueAt);
+  await service.resolveScheduledCheckIn(item, "completed");
+  assert.deepEqual(edits, [["user", "walk", "2026-12-31", true, "partial"]]);
+});

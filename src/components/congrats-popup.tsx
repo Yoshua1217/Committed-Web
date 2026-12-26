@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 interface CongratsPopupProps {
   habitName: string | null;
@@ -8,16 +8,25 @@ interface CongratsPopupProps {
 }
 
 export default function CongratsPopup({ habitName, onDismiss }: CongratsPopupProps) {
+  const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!habitName) return;
     const timer = setTimeout(onDismiss, 2000);
-    return () => clearTimeout(timer);
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !popup.current?.contains(event.target)) onDismiss();
+    }
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointerdown", dismissOutside, true);
+    };
   }, [habitName, onDismiss]);
 
   if (!habitName) return null;
 
   return (
     <div
+      ref={popup}
       style={{
         position: "fixed",
         bottom: 88,

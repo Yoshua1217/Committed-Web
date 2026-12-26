@@ -17,6 +17,7 @@ const navItems: NavItem[] = [
   { label: "Calendar", path: "/dashboard/calendar", icon: "calendar" },
   { label: "Overview", path: "/dashboard/overview", icon: "overview" },
   { label: "Habits", path: "/dashboard/habits", icon: "habit" },
+  { label: "Bible", path: "/dashboard/bible", icon: "bible" },
   { label: "Tasks", path: "/dashboard/tasks", icon: "task" },
   { label: "Projects", path: "/dashboard/ideas", icon: "project" },
   { label: "Tools", path: "/dashboard/tools", icon: "tools" },
@@ -87,6 +88,8 @@ function NavIcon({ icon, active }: { icon: string; active: boolean }) {
           <path d="M17.5 14v7" />
         </svg>
       );
+    case "bible":
+      return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round"><path d="M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15" /></svg>;
     case "habit":
       return (
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

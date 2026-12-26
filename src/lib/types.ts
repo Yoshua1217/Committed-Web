@@ -220,7 +220,7 @@ export interface StretchRoutineDefinition {
   updatedAt: number;
 }
 
-export type ScheduledCheckInSourceType = "habit" | "stretch_routine";
+export type ScheduledCheckInSourceType = "habit" | "stretch_routine" | "bible";
 export type ScheduledCheckInStatus = "pending" | "completed" | "missed";
 
 /** A one-time promise to check back in with the user after a chosen local time. */
@@ -237,6 +237,7 @@ export interface ScheduledCheckIn {
   resolvedAt: number | null;
   /** A routine can be completed even if the template changes before the user checks in. */
   stretchRoutineSnapshot?: StretchRoutineDefinition;
+  reading?: { book: number; chapter: number; cursor: number };
   createdAt: number;
   updatedAt: number;
 }
