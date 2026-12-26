@@ -65,7 +65,7 @@ Demo changes last in the current view session. Mock changes last in the running 
 
 ### Canvas PDFs in Notes
 
-In **Academics → Materials**, choose **Open in Notes** beside a PDF or in its details. To continue later, pair using the same account and open **Notes → Canvas PDFs**. The Notes viewer uses Committed's PDF renderer and ink canvas. Choose a pen or highlighter, draw, or select **Add text** and tap the page. Undo and redo apply to the current page. Wait for the local save indicator before leaving. If a newer page exists, an older edit cannot replace it.
+In **Academics → Materials**, choose **Open in Notes** beside a PDF or in its details. To continue later, pair using the same account and open **Notes → Canvas PDFs**. The Notes viewer uses Committed's PDF renderer and ink canvas. Choose a pen or highlighter, draw, or use **Add or edit text**. Tap a blank spot to create a label or an existing label to correct or remove it. Undo and redo apply to the current page. Wait for the local save indicator before leaving. If a newer page exists, an older edit cannot replace it.
 
 In personal mode the first open saves a protected copy with the original sanitized filename, course, term, module, file ID and version date. The reader rechecks access, metadata, MIME, file signature and page bounds. Limits include 6 MiB, 200 pages, 32 saved versions, 320 MiB per profile and 1 MiB of annotations per page. Password-protected, damaged, unusually large or redirected files may require the original Canvas viewer. Reopening the same version preserves the local copy. A new version gets a separate entry. No changes are sent to Canvas or synced notebooks.
 

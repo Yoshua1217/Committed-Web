@@ -123,7 +123,7 @@ async function openNotebook(mock) {
   await visible("0 annotations");
   await button("Redo").click();
   await visible("1 annotation");
-  await button("Add text").click();
+  await button("Add or edit text").click();
   await page.mouse.click(x, y + 44);
   await page.getByRole("textbox", { name: "Text annotation" }).fill(label);
   await button("Add annotation").click();
@@ -144,12 +144,29 @@ async function openNotebook(mock) {
   await page.getByRole("heading", { name: "Canvas PDFs" }).waitFor();
   await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).click();
   await visible("2 annotations");
+  async function editLabel() {
+    await button("Fit page").click();
+    const frame = await background.boundingBox();
+    await button("Add or edit text").click();
+    await page.mouse.click(frame.x + frame.width * .18 + 5, frame.y + frame.height * .44 + 49);
+    await button("Save text").waitFor();
+    return page.getByRole("textbox", { name: "Text annotation" });
+  }
+  const edit = await editLabel();
+  assert.equal(await edit.inputValue(), label);
+  await edit.fill(label + " revised");
+  await button("Save text").click();
+  await visible("2 annotations");
+  await visible(mock ? "Saved in mock" : "In this tab");
   assert.equal(await page.evaluate(sample => JSON.stringify([localStorage, sessionStorage]).includes(sample), label), false);
   await button("Academics").click();
   await visible("My courses");
   await section("Materials").click();
   await title.locator("..").getByRole("button", { name: "Open in Notes" }).click();
   await visible("2 annotations");
+  const reopened = await editLabel();
+  assert.equal(await reopened.inputValue(), label + " revised");
+  await button("Cancel").click();
   await button("Canvas PDFs").click();
   await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).waitFor();
   assert.equal(await page.getByRole("button", { name: /Pointers and arrays\.pdf/ }).count(), 1);

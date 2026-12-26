@@ -54,8 +54,9 @@ function Annotate({ book, note, page, turn, onDirty, refresh, rendered, saved }:
   const [objects, setObjects] = useState<InkObject[]>(saved.objects);
   const [pen, setPen] = useState(STARTER_PENS[0]);
   const [tool, setTool] = useState<InkTool>("pen");
-  const [anchor, setAnchor] = useState<{ x: number; y: number }>();
+  const [anchor, setAnchor] = useState<{ x: number; y: number; existing?: InkObject }>();
   const dialog = useRef<HTMLDialogElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const revision = useRef(saved.revision);
@@ -112,6 +113,16 @@ function Annotate({ book, note, page, turn, onDirty, refresh, rendered, saved }:
     pending.current = next;
     void flush();
   }
+  function openText(x: number, y: number) {
+    // Pick the topmost label in document coordinates, even after zooming
+    // or reopening the page. PDF text itself is never editable.
+    const existing = objects.findLast(o => o.kind === "text" && o.x !== undefined && o.y !== undefined &&
+      x >= o.x - 5 && x <= o.x + (o.w ?? o.width) + 5 && y >= o.y - 5 && y <= o.y + (o.h ?? o.width) + 5);
+    setAnchor({ x: existing?.x ?? x, y: existing?.y ?? y, existing });
+    if (field.current) field.current.value = existing?.text ?? "";
+    dialog.current?.showModal();
+    field.current?.focus();
+  }
 
   return <>
     <div className={"ink-toolbar " + s.tools} role="group" aria-label="Annotation tools">
@@ -119,8 +130,8 @@ function Annotate({ book, note, page, turn, onDirty, refresh, rendered, saved }:
         aria-pressed={tool === "pen" && pen.id === p.id} onClick={() => { setPen(p); setTool("pen"); }}>
         <PenPreview pen={p} />
       </button>)}
-      <button title="Add text" aria-label="Add text" aria-pressed={tool === "text"} onClick={() => setTool("text")}><TbTextSize /></button>
-      <button title="Erase annotations" aria-label="Erase annotations" aria-pressed={tool === "eraser"} onClick={() => setTool("eraser")}><TbEraser /></button>
+      <button title="Add or edit text" aria-label="Add or edit text" aria-pressed={tool === "text"} onClick={() => setTool("text")}><TbTextSize /></button>
+      <button title="Erase pen or highlighter" aria-label="Erase pen or highlighter" aria-pressed={tool === "eraser"} onClick={() => setTool("eraser")}><TbEraser /></button>
       <button title="Pan" aria-label="Pan" aria-pressed={tool === "pan"} onClick={() => setTool("pan")}><TbHandStop /></button>
       <i />
       <button title="Undo" aria-label="Undo" disabled={!history.undo.length} onClick={() => change(history.step(objects, true), false)}><TbArrowBackUp /></button>
@@ -140,9 +151,9 @@ function Annotate({ book, note, page, turn, onDirty, refresh, rendered, saved }:
     <InkCanvas ref={canvas} objects={objects} paper={paper} pen={pen} tool={tool} shape="rectangle"
       partialEraser={false} eraserSize={18} enhancer touch="draw" selected={[]} onSelect={() => {}} onChange={change}
       highlightBelow holdShapes={false} study={false} background={rendered.url} pdfLines={rendered.lines}
-      onText={(x, y) => { setAnchor({ x, y }); dialog.current?.showModal(); }} />
+      onText={openText} />
     <footer className={s.footer}>
-      <span role="status">{saving ? "Saving locally…" : error ? "Not saved" : tool === "text" ? "Tap to place text"
+      <span role="status">{saving ? "Saving locally…" : error ? "Not saved" : tool === "text" ? "Tap to write or edit"
         : book.mode === "demo" ? "In this tab" : book.mode === "mock" ? "Saved in mock" : "Saved locally"}</span>
       <span className={s.turn}>
         <button aria-label="Previous page" disabled={dirty || page === 1} onClick={() => turn(page - 1)}><TbChevronLeft size={18} /></button>
@@ -157,12 +168,23 @@ function Annotate({ book, note, page, turn, onDirty, refresh, rendered, saved }:
       <form method="dialog" onSubmit={e => {
         const text = String(new FormData(e.currentTarget).get("label") || "").trim();
         if (!text || !anchor) { e.preventDefault(); return; }
-        const item = label(text, anchor, rendered, pen.style === "highlighter" ? STARTER_PENS[0].color : pen.color);
-        change([...objects, item]);
+        const prior = anchor.existing;
+        const color = prior?.color ?? (pen.style === "highlighter" ? STARTER_PENS[0].color : pen.color);
+        const item = label(text, anchor, rendered, color);
+        change(prior ? objects.map(o => o.id === prior.id ? { ...item, id: prior.id, order: prior.order } : o) : [...objects, item]);
         setTool("pen");
       }}>
-        <label>Text annotation<textarea name="label" required maxLength={240} autoComplete="off" spellCheck={false} rows={3} /></label>
-        <div className={s.row}><button type="button" onClick={() => dialog.current?.close()}>Cancel</button><button type="submit">Add annotation</button></div>
+        <label>Text annotation<textarea ref={field} name="label" required maxLength={240} autoComplete="off" spellCheck={false} rows={3} /></label>
+        <div className={s.row}>
+          <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+          {anchor?.existing && <button type="button" onClick={() => {
+            if (!window.confirm("Remove this text annotation? You can undo this on the current page.")) return;
+            change(objects.filter(o => o.id !== anchor.existing?.id));
+            setTool("pen");
+            dialog.current?.close();
+          }}>Remove text</button>}
+          <button type="submit">{anchor?.existing ? "Save text" : "Add annotation"}</button>
+        </div>
       </form>
     </dialog>
   </>;
