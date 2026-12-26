@@ -23,6 +23,7 @@ const navItems: NavItem[] = [
   { label: "Tools", path: "/dashboard/tools", icon: "tools" },
   { label: "Workouts", path: "/dashboard/workouts", icon: "workouts" },
   { label: "Notes", path: "/dashboard/notes", icon: "notes" },
+  { label: "Academics", path: "/dashboard/academics", icon: "academics" },
 ];
 
 const mobileNavPaths = [
@@ -132,6 +133,12 @@ function NavIcon({ icon, active }: { icon: string; active: boolean }) {
           <path d="M20 9v6" />
         </svg>
       );
+    case "academics":
+      return (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2 9l10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v6" />
+        </svg>
+      );
     case "notes":
       return (
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -177,6 +184,7 @@ function SidebarNavButton({
       className="sidebar-nav-button flex items-center justify-center"
       aria-label={label}
       title={label}
+      aria-current={active ? "page" : undefined}
       style={{
         width: 40,
         height: 40,
@@ -244,7 +252,7 @@ export default function Navigation() {
         {/* Nav Items */}
         <nav
           aria-label="Primary navigation"
-          className="flex-1 flex flex-col items-center"
+          className="flex-1 flex flex-col items-center min-h-0 overflow-y-auto [&>button]:shrink-0"
           style={{ padding: "0 12px", gap: 6 }}
         >
           {navItems.map((item) => {
@@ -445,9 +453,9 @@ export default function Navigation() {
             position: "relative",
           }}
         >
-          <span className="material-symbols-rounded" style={{ fontSize: 24, color: "var(--secondary)" }} aria-hidden="true">
-            {mobileMoreOpen ? "keyboard_arrow_down" : "keyboard_arrow_up"}
-          </span>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--secondary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={mobileMoreOpen ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6"} />
+          </svg>
           <span style={{ fontSize: 11, color: "var(--secondary)", fontWeight: 500 }}>More</span>
         </button>
       </nav>

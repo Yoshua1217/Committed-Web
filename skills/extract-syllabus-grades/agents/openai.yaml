@@ -1,0 +1,4 @@
+interface:
+  display_name: "Extract Syllabus Grades"
+  short_description: "Turn a syllabus into grading JSON for Committed"
+  default_prompt: "Use $extract-syllabus-grades to convert the attached syllabus into a downloadable Committed grading JSON file. Flag any missing or conflicting rules."

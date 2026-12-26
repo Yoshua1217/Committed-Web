@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "course": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 90,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "term": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1900,
+              "maximum": 2200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "term",
+        "year",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "basis": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "percent",
+            "points"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "components": {
+      "maxItems": 80,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema0"
+      }
+    },
+    "rounding": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "half-up",
+                "floor",
+                "ceil"
+              ]
+            },
+            "decimals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            }
+          },
+          "required": [
+            "mode",
+            "decimals",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cutoffs": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "bands": {
+              "minItems": 1,
+              "maxItems": 30,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24,
+                    "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+                  },
+                  "min": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "label",
+                  "min"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            }
+          },
+          "required": [
+            "bands",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "policies": {
+      "maxItems": 30,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 350,
+            "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320,
+                "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "info",
+              "unsupported"
+            ]
+          }
+        },
+        "required": [
+          "message",
+          "evidence",
+          "impact"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "issues": {
+      "maxItems": 40,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 350,
+            "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320,
+                "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "message",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "course",
+    "basis",
+    "total",
+    "components",
+    "rounding",
+    "cutoffs",
+    "policies",
+    "issues"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "single",
+                "equal",
+                "points",
+                "weighted",
+                "exclude"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pointsEach": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dropLowest": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320,
+              "pattern": "^(?!.*[\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:.*\\S)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "minItems": 1,
+          "maxItems": 80,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "weight",
+        "method",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

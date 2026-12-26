@@ -8,6 +8,11 @@
     "prebuild": "node scripts/copy-pdf-assets.mjs",
     "test": "node --test tests/*.test.mjs",
     "dev": "next dev",
+    "academics:mock": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts mock",
+    "academics:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts live",
+    "academics:offline": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/academics/main.mts offline",
+    "test:academics": "node --test tests/academics*.test.mjs",
+    "test:academics:browser": "node tests/academics.browser.mjs",
     "dev:ink-lab": "node scripts/ink-lab.mjs",
     "dev:ink-performance": "node scripts/ink-lab.mjs --performance",
     "dev:canvas-lab": "node scripts/ink-lab.mjs --canvas",
@@ -34,7 +39,8 @@
     "pdfjs-dist": "^6.3.289",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "react-icons": "^5.6.0"
+    "react-icons": "^5.6.0",
+    "zod": "4.3.6"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
@@ -47,6 +53,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
+    "node-html-parser": "5.4.2",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

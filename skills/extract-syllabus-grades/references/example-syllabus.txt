@@ -1,0 +1,11 @@
+Fictional practice outline
+Page 1
+CMPUT 201 · Practical Programming · Fall 2026
+
+Page 2 · Assessment
+Labs contribute 30% of the course grade. Two equally weighted labs are marked out of 20 each. Drop the lower percentage.
+Projects contribute 70% of the course grade. Text indexer counts for 40% of the project portion and Command line interpreter counts for 60% of the project portion. Each project is marked out of 100.
+Submit each project as a single archive.
+
+Page 3 · Results
+Round the final percentage to one decimal place, with halves rounded up.

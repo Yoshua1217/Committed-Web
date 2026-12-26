@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "course": {
+    "code": "CMPUT 201",
+    "term": "Fall",
+    "year": 2026,
+    "section": null,
+    "evidence": "p. 1 · Practical Programming, Fall 2026"
+  },
+  "basis": "percent",
+  "total": 100,
+  "components": [
+    {
+      "id": "labs",
+      "name": "Labs",
+      "weight": 30,
+      "method": "equal",
+      "count": 2,
+      "pointsEach": 20,
+      "dropLowest": 1,
+      "evidence": "p. 2 · Labs, 30%. Two labs out of 20. Drop the lower percentage."
+    },
+    {
+      "id": "projects",
+      "name": "Projects",
+      "weight": 70,
+      "method": "weighted",
+      "evidence": "p. 2 · Projects, 70% of the course",
+      "children": [
+        {
+          "id": "indexer",
+          "name": "Text indexer",
+          "weight": 40,
+          "method": "single",
+          "pointsEach": 100,
+          "evidence": "p. 2 · Text indexer, 40% of projects"
+        },
+        {
+          "id": "shell",
+          "name": "Command line interpreter",
+          "weight": 60,
+          "method": "single",
+          "pointsEach": 100,
+          "evidence": "p. 2 · Command line interpreter, 60% of projects"
+        }
+      ]
+    }
+  ],
+  "rounding": {
+    "mode": "half-up",
+    "decimals": 1,
+    "evidence": "p. 3 · Round the final percentage to one decimal, halves up."
+  },
+  "cutoffs": null,
+  "policies": [
+    {
+      "impact": "info",
+      "message": "Submit each project as a single archive.",
+      "evidence": "p. 2 · Project submissions"
+    }
+  ],
+  "issues": []
+}
