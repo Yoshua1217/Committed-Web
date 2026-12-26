@@ -44,8 +44,12 @@ const inputStyle: React.CSSProperties = {
   transition: "border-color 0.15s",
 };
 
-export default function GoalEditModal({
-  isOpen,
+export default function GoalEditModal(props: GoalEditModalProps) {
+  if (!props.isOpen) return null;
+  return <GoalForm key={props.goal?.id ?? "new"} {...props} />;
+}
+
+function GoalForm({
   onClose,
   onSave,
   onDelete,
@@ -56,39 +60,18 @@ export default function GoalEditModal({
 }: GoalEditModalProps) {
   const isEditMode = !!goal;
 
-  const [name, setName] = useState("");
-  const [bucketId, setBucketId] = useState("");
-  const [iconName, setIconName] = useState("Flag");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(goal?.name ?? "");
+  const [chosenBucket, setBucketId] = useState(goal?.bucketId);
+  const bucketId = chosenBucket ?? buckets[0]?.id ?? "";
+  const [iconName, setIconName] = useState(goal?.iconName ?? "Flag");
+  const [description, setDescription] = useState(goal?.description ?? "");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setConfirmingDelete(false);
-      if (goal) {
-        setName(goal.name);
-        setBucketId(goal.bucketId);
-        setIconName(goal.iconName);
-        setDescription(goal.description);
-      } else {
-        setName("");
-        setBucketId(buckets.length > 0 ? buckets[0].id : "");
-        setIconName("Flag");
-        setDescription("");
-      }
-    }
-  }, [isOpen, goal, buckets]);
-
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => { document.body.style.overflow = ""; };
-  }, [isOpen]);
-
-  if (!isOpen) return null;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, []);
 
   const selectedBucket = buckets.find(b => b.id === bucketId);
   const accentColor = selectedBucket ? argbToHex(selectedBucket.color) : "var(--primary)";

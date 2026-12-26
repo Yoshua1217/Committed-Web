@@ -2,13 +2,7 @@
 
 import { useState, useEffect } from "react";
 
-interface StoredConversation {
-  id: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  messages: { role: string; content: string; timestamp: number }[];
-}
+import type { StoredConversation } from "@/lib/chat-storage";
 
 interface ChatHistoryPanelProps {
   isOpen: boolean;
@@ -44,7 +38,7 @@ function getRelativeTime(timestamp: number): string {
 
 export default function ChatHistoryPanel({
   isOpen,
-  onClose,
+  onClose: closePanel,
   conversations,
   onLoadConversation,
   onDeleteConversation,
@@ -52,24 +46,23 @@ export default function ChatHistoryPanel({
 }: ChatHistoryPanelProps) {
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
-  // Prevent body scroll when open
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
+    if (!isOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
   }, [isOpen]);
 
-  // Reset delete confirm when panel closes
   useEffect(() => {
-    if (!isOpen) {
-      setDeleteConfirm(null);
-    }
-  }, [isOpen]);
+    if (!deleteConfirm) return;
+    const timer = setTimeout(() => setDeleteConfirm(null), 3000);
+    return () => clearTimeout(timer);
+  }, [deleteConfirm]);
+
+  function onClose() {
+    setDeleteConfirm(null);
+    closePanel();
+  }
 
   const handleDelete = (id: string) => {
     if (deleteConfirm === id) {
@@ -77,7 +70,6 @@ export default function ChatHistoryPanel({
       setDeleteConfirm(null);
     } else {
       setDeleteConfirm(id);
-      setTimeout(() => setDeleteConfirm(null), 3000);
     }
   };
 

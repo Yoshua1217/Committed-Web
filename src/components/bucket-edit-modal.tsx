@@ -18,8 +18,12 @@ interface BucketEditModalProps {
 const DEFAULT_COLOR = 0xff64b5f6;
 const DEFAULT_ICON = "FitnessCenter";
 
-export default function BucketEditModal({
-  isOpen,
+export default function BucketEditModal(props: BucketEditModalProps) {
+  if (!props.isOpen) return null;
+  return <BucketForm key={props.bucket?.id ?? "new"} {...props} />;
+}
+
+function BucketForm({
   onClose,
   onSave,
   onDelete,
@@ -29,38 +33,15 @@ export default function BucketEditModal({
 }: BucketEditModalProps) {
   const isEditMode = !!bucket;
 
-  const [name, setName] = useState("");
-  const [color, setColor] = useState(DEFAULT_COLOR);
-  const [iconName, setIconName] = useState(DEFAULT_ICON);
+  const [name, setName] = useState(bucket?.name ?? "");
+  const [color, setColor] = useState(bucket?.color ?? DEFAULT_COLOR);
+  const [iconName, setIconName] = useState(bucket?.iconName ?? DEFAULT_ICON);
 
-  // Reset form when modal opens/closes or bucket changes
   useEffect(() => {
-    if (isOpen) {
-      if (bucket) {
-        setName(bucket.name);
-        setColor(bucket.color);
-        setIconName(bucket.iconName);
-      } else {
-        setName("");
-        setColor(DEFAULT_COLOR);
-        setIconName(DEFAULT_ICON);
-      }
-    }
-  }, [isOpen, bucket]);
-
-  // Prevent body scroll when modal is open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isOpen]);
-
-  if (!isOpen) return null;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, []);
 
   const handleSave = () => {
     if (!name.trim()) return;

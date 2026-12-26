@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, ReactNode } from "react";
 
 interface ThemeContextType {
   isDark: boolean;
@@ -10,23 +10,46 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | null>(null);
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [isDark, setIsDark] = useState(true);
+const themeKey = "committed-dark-mode";
+const themeChange = "committed-theme-change";
+let unsavedPreference: boolean | undefined;
 
-  useEffect(() => {
-    const stored = localStorage.getItem("committed-dark-mode");
-    if (stored !== null) {
-      setIsDark(stored === "true");
-    }
-  }, []);
+function readTheme() {
+  if (unsavedPreference !== undefined) return unsavedPreference;
+  try {
+    return localStorage.getItem(themeKey) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function subscribeTheme(notify: () => void) {
+  window.addEventListener("storage", notify);
+  window.addEventListener(themeChange, notify);
+  return () => {
+    window.removeEventListener("storage", notify);
+    window.removeEventListener(themeChange, notify);
+  };
+}
+
+function setDarkMode(dark: boolean) {
+  try {
+    localStorage.setItem(themeKey, String(dark));
+    unsavedPreference = undefined;
+  } catch {
+    unsavedPreference = dark;
+  }
+  window.dispatchEvent(new Event(themeChange));
+}
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const isDark = useSyncExternalStore(subscribeTheme, readTheme, () => true);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
-    localStorage.setItem("committed-dark-mode", String(isDark));
   }, [isDark]);
 
-  const toggleTheme = () => setIsDark((prev) => !prev);
-  const setDarkMode = (dark: boolean) => setIsDark(dark);
+  const toggleTheme = () => setDarkMode(!readTheme());
 
   return (
     <ThemeContext.Provider value={{ isDark, toggleTheme, setDarkMode }}>

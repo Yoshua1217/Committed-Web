@@ -1,3 +1,5 @@
+import type { ChatMessage } from "./types";
+
 // Local chat storage using localStorage
 // Matches the Android app's ChatDao behavior without external dependencies
 
@@ -8,7 +10,7 @@ export interface StoredConversation {
   title: string;
   createdAt: number;
   updatedAt: number;
-  messages: { role: string; content: string; timestamp: number; modelLabel?: string }[];
+  messages: ChatMessage[];
 }
 
 function readAll(): StoredConversation[] {

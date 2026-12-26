@@ -46,7 +46,6 @@ export default function AiChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [chatMode, setChatMode] = useState<ChatMode>("agent");
   const [selectedModel, setSelectedModel] = useState<AiModel>("google/gemini-2.5-flash-lite");
   const [showModelPicker, setShowModelPicker] = useState(false);
@@ -136,14 +135,7 @@ export default function AiChatPage() {
     if (all.length > 0) {
       const recent = all[0];
       setCurrentConversationId(recent.id);
-      setMessages(
-        recent.messages.map((m: any) => ({
-          role: m.role as ChatMessage["role"],
-          content: m.content,
-          timestamp: m.timestamp,
-          modelLabel: m.modelLabel,
-        }))
-      );
+      setMessages(recent.messages);
     }
   }, []);
 
@@ -182,7 +174,6 @@ export default function AiChatPage() {
     setMessages(newMessages);
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
-    setError(null);
     setIsLoading(true);
 
     try {
@@ -227,7 +218,6 @@ export default function AiChatPage() {
       }
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "Something went wrong";
-      setError(errMsg);
       const errorAssistant: ChatMessage = {
         role: "assistant",
         content: `Sorry, I encountered an error: ${errMsg}. Please try again.`,
@@ -240,7 +230,7 @@ export default function AiChatPage() {
       setAgentSpecialistLabel("");
       setAgentSpecialistDesc("");
     }
-  }, [input, isLoading, messages, systemPrompt, currentConversationId, selectedModel, chatMode, saveConv]);
+  }, [input, isLoading, messages, systemPrompt, selectedModel, chatMode, saveConv]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -263,14 +253,7 @@ export default function AiChatPage() {
     const conv = getConversation(id);
     if (conv) {
       setCurrentConversationId(id);
-      setMessages(
-        conv.messages.map((m: any) => ({
-          role: m.role as ChatMessage["role"],
-          content: m.content,
-          timestamp: m.timestamp,
-          modelLabel: m.modelLabel,
-        }))
-      );
+      setMessages(conv.messages);
     }
     setShowHistory(false);
   };

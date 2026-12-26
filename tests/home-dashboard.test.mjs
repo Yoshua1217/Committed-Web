@@ -5,9 +5,9 @@ import ts from "typescript";
 
 process.env.TZ = "America/Edmonton";
 const compiled = ts.transpileModule(fs.readFileSync(new URL("../src/lib/home-dashboard.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-const module = { exports: {} };
-new Function("module", "exports", compiled)(module, module.exports);
-const { homeTasks, homeEvents, recentHomeNotes } = module.exports;
+const testModule = { exports: {} };
+new Function("module", "exports", compiled)(testModule, testModule.exports);
+const { homeTasks, homeEvents, recentHomeNotes } = testModule.exports;
 const task = (id, changes = {}) => ({ id, type: "task", completed: false, archived: false, priority: "medium", sortOrder: 0, dueDate: null, startDateTime: null, dueDateTime: null, ...changes });
 const event = (id, start, end, changes = {}) => ({ id, calendarId: "personal", start, end, ...changes });
 const today = "2026-09-06";

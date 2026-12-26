@@ -6,9 +6,9 @@ import ts from "typescript";
 const compiled = ts.transpileModule(fs.readFileSync(new URL("../src/lib/reminder-plan.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const module = { exports: {} };
-new Function("module", "exports", compiled)(module, module.exports);
-const { buildReminderPlan } = module.exports;
+const testModule = { exports: {} };
+new Function("module", "exports", compiled)(testModule, testModule.exports);
+const { buildReminderPlan } = testModule.exports;
 const habit = { id: "same-id", name: "Walk", reminderTime: "09:15", monday: true, friday: true, completionType: "checkbox", pausePeriods: [] };
 const task = { id: "same-id", title: "Call", type: "task", notificationDateTime: "2026-09-07T14:30" };
 
@@ -92,7 +92,7 @@ test("pending check-ins use an absolute instant and disappear after an answer", 
   const item = { id: "habit_1", status: "pending", sourceNameSnapshot: "Walk", dueAt: Date.UTC(2027, 0, 1, 8) };
   const [rule] = buildReminderPlan([], [], [], [item]);
   assert.equal(rule.kind, "checkin");
-  assert.equal(module.exports.reminderDueAt(rule, "2026-12-31"), item.dueAt);
+  assert.equal(testModule.exports.reminderDueAt(rule, "2026-12-31"), item.dueAt);
   assert.equal(buildReminderPlan([], [], [], [{ ...item, dueAt: item.dueAt + 60000 }])[0].key, rule.key);
   for (const status of ["completed", "missed"]) {
     assert.deepEqual(buildReminderPlan([], [], [], [{ ...item, status }]), []);
@@ -100,7 +100,7 @@ test("pending check-ins use an absolute instant and disappear after an answer", 
 });
 
 test("browser notifications respect local time, weekdays, pauses and completions", () => {
-  const { reminderDueAt } = module.exports;
+  const { reminderDueAt } = testModule.exports;
   const [walk, call] = buildReminderPlan([habit], [task], []);
   const date = "2026-09-07";
   assert.equal(reminderDueAt(walk, date), new Date(2026, 8, 7, 9, 15).getTime());
