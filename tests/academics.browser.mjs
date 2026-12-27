@@ -394,6 +394,10 @@ try {
   // A new disposable emulator-only whiteboard must still use the ordinary
   // editor, independently of the private PDF shelf.
   await page.locator("main").getByRole("link", { name: "Notes", exact: true }).click();
+  // Wait until the disposable account has restored its default notebook.
+  // The first animation frame otherwise races an immediate New note click.
+  await page.locator(".notes-title-input").first().waitFor();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await page.locator('.notes-create-actions button[title="New note"]').click();
   await page.locator(".ink-new-note-options").getByRole("button", { name: /Whiteboard/ }).click();
   await visible("Board 1 / 1");

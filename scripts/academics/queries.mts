@@ -30,7 +30,7 @@ export function query(snapshot: Snapshot | null, input: string, now = new Date()
     }
     case "list_assignments":
       return courses.flatMap(c => c.assignments.map(a => ({
-        course: c.id, id: a.id, title: a.title, due: a.due, status: statusOf(a, now.getTime()),
+        course: c.id, id: a.id, title: a.title, due: a.due, status: statusOf(a, now.getTime(), c),
       })));
     case "get_assignment":
       return courseId && course?.assignments.find(a => a.id === assignmentId) || "Use get_assignment COURSE ASSIGNMENT.";
@@ -45,7 +45,7 @@ export function query(snapshot: Snapshot | null, input: string, now = new Date()
       const days = Number(args[0] ?? "7");
       if (!Number.isInteger(days) || days < 1 || days > 90) return "Choose 1 to 90 days.";
       const end = dayOffset(now, days).getTime();
-      return agenda(snapshot.courses).filter(e => e.assignment && outstanding(e.assignment) &&
+      return agenda(snapshot.courses).filter(e => e.assignment && outstanding(e.assignment, e.course, now.getTime()) &&
         Date.parse(e.start) >= now.getTime() && Date.parse(e.start) < end)
         .map(e => ({ course: e.course.code, title: e.title, due: e.start }));
     }

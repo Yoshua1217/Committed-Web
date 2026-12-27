@@ -3,6 +3,8 @@
 import { useDeferredValue, useRef, useState } from "react";
 import { TbAlertCircle, TbFlask2, TbLock, TbPlug, TbRefresh, TbSearch, TbSettings, TbWifiOff, TbX } from "react-icons/tb";
 import { useAuth } from "@/lib/auth-context";
+import { courseName } from "@/lib/academics-courses";
+import { Availability } from "./courses";
 import { staleAfter } from "@/lib/academics";
 import { localSetupMode } from "@/lib/academics-setup";
 import { useAcademics } from "./use-academics";
@@ -31,10 +33,13 @@ function Workspace({ user }: { user: { uid: string } }) {
   const real = mode === "live" || mode === "offline";
   const canSync = mode === "live" || mode === "mock";
   const stale = !!snapshot && !demo && now - Date.parse(snapshot.syncedAt) > staleAfter;
-  const active = snapshot?.courses.some(c => c.id === courseId) ? courseId : "";
-  const courses = snapshot?.courses.filter(c => !active || c.id === active) ?? [];
+  const all = snapshot?.courses ?? [];
+  const choices = all.map(c => ({ id: c.id, ...courseName(c) }));
+  const terms = [...new Set(choices.map(c => c.term).filter(Boolean))];
+  const term = terms.find(t => courseId === "term:" + t);
+  const active = term || all.some(c => c.id === courseId) ? courseId : "";
+  const courses = all.filter((c, i) => term ? choices[i].term === term : !active || c.id === active);
   const unread = courses.reduce((n, c) => n + c.announcements.filter(a => !a.read).length, 0);
-  const unavailable = courses.filter(c => c.unavailable.length);
   const ModeIcon = mode === "offline" ? TbWifiOff : real ? TbLock : TbFlask2;
 
   function go(next: Tab, course?: string) {
@@ -79,11 +84,17 @@ function Workspace({ user }: { user: { uid: string } }) {
       {!!view?.snapshot.courses.length && <>
         <nav aria-label="Academics sections" className={s.tabs}>
           {tabs.map(name => <button key={name} aria-current={tab === name && !search ? "page" : undefined}
-            onClick={() => go(name)}>{name}{name === "Announcements" && unread > 0 && <span aria-label={unread + " unread"}>{unread}</span>}</button>)}
+            onClick={() => go(name)}>{name}{name === "Announcements" && unread > 0 && <span aria-label={unread + " unread"}>{unread > 99 ? "99+" : unread}</span>}</button>)}
         </nav>
         <select className={s.select} aria-label="Filter courses" value={active} onChange={event => setCourseId(event.target.value)}>
           <option value="">All courses</option>
-          {view.snapshot.courses.map(c => <option key={c.id} value={c.id}>{c.code}</option>)}
+          {terms.length > 1 && <optgroup label="Terms">{terms.map(t => <option value={"term:" + t} key={t}>{t}</option>)}</optgroup>}
+          <optgroup label="Courses">{choices.map(info => {
+            const sameName = choices.filter(other => other.label === info.label);
+            const sameTerm = sameName.filter(other => other.term === info.term);
+            const label = [info.label, sameName.length > 1 && info.term, sameTerm.length > 1 && "#" + info.id].filter(Boolean).join(" · ");
+            return <option key={info.id} value={info.id} title={info.full}>{label}</option>;
+          })}</optgroup>
         </select>
       </>}
     </header>
@@ -99,9 +110,10 @@ function Workspace({ user }: { user: { uid: string } }) {
     </div>}
     {pending === "sync" && <div className={s.loading} role="status">Reading your courses. The last complete snapshot stays available.</div>}
     {view && view.snapshot.courses.length ? <>
-      {unavailable.length > 0 && <div className={s.banner} role="status"><TbAlertCircle size={18} />
-        <span>Unavailable in Canvas · {unavailable.map(c => c.code + " (" + c.unavailable.join(", ") + ")").join(", ")}</span>
+      {model.legacy && <div className={s.banner} role="status">
+        A newer reader is available. Restart Start Canvas.cmd, pair and sync again to organize courses and check shared links.
       </div>}
+      <Availability view={view} />
       {search ? <Search query={search} view={view} /> : <Panel view={view} key={active + mode} />}
       {detail && <DetailDialog detail={detail} view={view} close={() => setDetail(null)} />}
     </> : pending ? <div className={s.skeleton} role="status">Loading local academics…</div> :

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { TbChevronLeft, TbChevronRight, TbDownload } from "react-icons/tb";
-import { agenda, calendarFile, dayOffset, localDay, type AgendaEntry } from "@/lib/academics";
+import { courseName } from "@/lib/academics-courses";
+import { agenda, calendarFile, dayOffset, localDay, outstanding, statusOf, type AgendaEntry } from "@/lib/academics";
 import { CourseLabel, Empty, Section, day, time, tint, type View } from "./ui";
 import s from "./academics.module.css";
 
@@ -44,6 +45,8 @@ export function AgendaList({ entries, view }: { entries: AgendaEntry[]; view: Vi
   const tomorrow = localDay(dayOffset(today, 1));
   const current = localDay(today);
   return <>{entries.map(e => {
+    const status = !e.assignment ? "Event" : outstanding(e.assignment, e.course, view.now) && Date.parse(e.start) >= view.now ?
+      "Due" : statusOf(e.assignment, view.now, e.course);
     const date = e.day === current ? "Today" : e.day === tomorrow ? "Tomorrow" : day(e.day + "T12:00:00");
     return <button className={s.row + " " + s.agendaRow + " " + tint(e.course)} key={e.course.id + e.id} onClick={() => {
       if (e.assignment) view.open({ type: "assignment", item: e.assignment, course: e.course });
@@ -56,9 +59,11 @@ export function AgendaList({ entries, view }: { entries: AgendaEntry[]; view: Vi
       <span className={s.spine} aria-hidden />
       <span className={s.grow}>
         <strong>{e.title}</strong>
-        <span className={s.meta}>{e.course.code}{e.location && " · " + e.location}</span>
+        <span className={s.meta}>{courseName(e.course).label}{e.location && " · " + e.location}
+          <span className={s.compactStatus}> · {status}</span>
+        </span>
       </span>
-      <span className={s.tag}>{e.assignment ? "Due" : "Event"}</span><TbChevronRight className={s.rowArrow} size={15} />
+      <span className={s.tag}>{status}</span><TbChevronRight className={s.rowArrow} size={15} />
     </button>;
   })}</>;
 }

@@ -31,6 +31,26 @@ export function createNotebook(mode: LocalMode | "demo", send: Send, expired: ()
       if (!note || !sameDocument(note, course, item)) throw new Error(invalid);
       this.current = note;
     },
+    async importPdf(course: Course, file: File, syncedAt: string) {
+      if (temporary || expired() || file.type !== "application/pdf" || !/\.pdf$/i.test(file.name) ||
+          file.size <= 0 || file.size > 6 * 1024 * 1024) throw new Error(invalid);
+      const pdf = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reader.onabort = () => reject(new Error(invalid));
+        reader.onload = () => {
+          const value = String(reader.result);
+          const prefix = "data:application/pdf;base64,";
+          if (!value.startsWith(prefix)) reject(new Error(invalid));
+          else resolve(value.slice(prefix.length));
+        };
+        reader.readAsDataURL(file);
+      });
+      const { note } = await send("notes/import", {
+        courseId: course.id, syncedAt, filename: file.name, type: file.type, pdf, confirm: "save-private-pdf",
+      });
+      if (!note || note.courseId !== course.id || note.term !== course.term || note.size !== file.size) throw new Error(invalid);
+      this.current = note;
+    },
     async list() {
       if (temporary) return [...samples];
       const { notes } = await send("notes/list", {});

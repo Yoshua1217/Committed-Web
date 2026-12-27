@@ -45,12 +45,13 @@ export function mockCanvas(now = new Date()): typeof fetch {
       id: e.id, title: e.title, start_at: e.start, end_at: e.end, location_name: e.location, context_code,
     })));
     const prefix = "courses/" + course_id + "/";
+    if (path === prefix + "discussion_topics") return json([]);
     if (path === prefix + "assignment_groups") return json(course.groups.map(g => ({
       id: g.id, name: g.name, group_weight: g.weight, rules: g.specialRules ? { drop_lowest: 1 } : {},
     })));
     if (path === prefix + "assignments") return json(course.assignments.map(a => ({
       id: a.id, course_id, assignment_group_id: a.groupId, name: a.title, description: a.description,
-      points_possible: a.points, grading_type: a.gradingType, due_at: a.due,
+      points_possible: a.points, submission_types: ["online_upload"], grading_type: a.gradingType, due_at: a.due,
       rubric: a.rubric.map(r => ({ description: r.title, points: r.points })),
       submission: {
         user_id, assignment_id: a.id, workflow_state: a.state === "open" ? "unsubmitted" : a.state,

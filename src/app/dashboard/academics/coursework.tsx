@@ -1,30 +1,33 @@
 import { useState } from "react";
 import { TbArrowBackUp, TbChevronRight, TbInfoCircle } from "react-icons/tb";
-import { estimate, outstanding, statusOf, type Assignment, type Course, type Scenarios } from "@/lib/academics";
+import { courseName } from "@/lib/academics-courses";
+import { estimate, outstanding, pastDue, statusOf, type Course, type Scenarios } from "@/lib/academics";
 import { eligible, formatWeight, syllabusEstimate } from "@/lib/academics-grading";
 import { GradingImport } from "./grading-import";
 import { Changes } from "./overview";
 import { CourseLabel, Empty, Section, percent, when, type View } from "./ui";
 import s from "./academics.module.css";
 
-const filters = ["All", "To do", "Submitted", "Graded", "Past due"] as const;
+const filters = ["All", "To do", "Past due", "Submitted", "Graded", "Done here", "Other"] as const;
 
 export function Assignments({ view }: { view: View }) {
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
-  const overdue = (a: Assignment) => a.state === "missing" || (outstanding(a) && a.due && Date.parse(a.due) < view.now);
   const filtered = view.courses.flatMap(course => course.assignments.map(item => ({ course, item })))
-    .filter(({ item }) => {
+    .filter(({ item, course }) => {
       switch (filter) {
         case "All": return true;
-        case "To do": return outstanding(item);
+        case "To do": return outstanding(item, course, view.now);
         case "Submitted": return item.state === "submitted";
         case "Graded": return item.state === "graded";
-        case "Past due": return overdue(item);
+        case "Past due": return pastDue(item, course, view.now);
+        case "Done here": return !!item.doneHere;
+        case "Other": return !item.doneHere && !["submitted", "graded"].includes(item.state) && !outstanding(item, course, view.now);
       }
-    }).sort(({ item: a }, { item: b }) => {
-      if (outstanding(a) !== outstanding(b)) return outstanding(a) ? -1 : 1;
+    }).sort(({ item: a, course: ca }, { item: b, course: cb }) => {
+      const first = outstanding(a, ca, view.now);
+      if (first !== outstanding(b, cb, view.now)) return first ? -1 : 1;
       if (!a.due || !b.due) return a.due ? -1 : b.due ? 1 : a.title.localeCompare(b.title);
-      return (Date.parse(a.due) - Date.parse(b.due)) * (outstanding(a) ? 1 : -1);
+      return (Date.parse(a.due) - Date.parse(b.due)) * (first ? 1 : -1);
     });
   return <Section title={`Assignments (${filtered.length})`} action={<div className={s.choices}>
     {filters.map(name => <button key={name} aria-pressed={name === filter} onClick={() => setFilter(name)}>{name}</button>)}
@@ -38,13 +41,13 @@ export function Assignments({ view }: { view: View }) {
           <span className={s.meta}>{item.due ? "Due " + when(item.due) : "No due date"}</span>
         </span>
         <span className={s.end}>
-          <span className={overdue(item) ? s.error : s.tag}>{statusOf(item, view.now)}</span>
+          <span className={pastDue(item, course, view.now) ? s.error : s.tag}>{statusOf(item, view.now, course)}</span>
           <span className={s.meta}>{item.score !== null ? item.score + " / " : ""}{item.points ?? "—"} pts</span>
         </span>
         <TbChevronRight size={16} className={s.rowArrow} />
       </button>) : <Empty title="No assignments in this view">Change the filter or choose another course.</Empty>}
     </div>
-    <p className={s.footnote}>Submission status is read-only. Submitted shows work awaiting a grade. Check Canvas for exceptions and extensions.</p>
+    <p className={s.footnote}>To do includes open online submissions. Other includes paper, external, excused and uncertain work. Open an item to mark it done here or undo. Canvas stays unchanged.</p>
   </Section>;
 }
 
@@ -76,10 +79,10 @@ function GradePanel({ course, view }: { course: Course; view: View }) {
     <div className={s.gradeHead}>
       <div className={s.spread}>
         <CourseLabel course={course} />
-        <button className={s.secondary} disabled={view.busy} aria-label={(local ? "Review syllabus for " : "Import syllabus for ") + course.code}
+        <button className={s.secondary} disabled={view.busy} aria-label={(local ? "Review syllabus for " : "Import syllabus for ") + courseName(course).label}
           onClick={() => { view.model.dismiss(); setImporting(true); }}>{local ? "Review syllabus" : "Import syllabus"}</button>
       </div>
-      <h2>{course.title}</h2>
+      <h2 title={courseName(course).full}>{courseName(course).title || courseName(course).term || "Grade breakdown"}</h2>
       {local && <p className={s.meta}>Local syllabus · {course.grading?.outline.course.term} {course.grading?.outline.course.year}</p>}
       <div className={s.scores}>
         <div><span>Canvas current</span><strong>{percent(course.reported)}</strong></div>
@@ -109,7 +112,7 @@ function GradePanel({ course, view }: { course: Course; view: View }) {
       {items.map(item => <div className={s.row} key={item.id}>
         <button className={s.gradeItem} onClick={() => view.open({ type: "assignment", course, item })}>
           <strong>{item.title}</strong>
-          <span className={s.meta}>{dropped.includes(item.id) ? "Dropped in this estimate" : statusOf(item, view.now)}</span>
+          <span className={s.meta}>{dropped.includes(item.id) ? "Dropped in this estimate" : statusOf(item, view.now, course)}</span>
         </button>
         <span className={s.points}>{item.score ?? "—"} / {item.points ?? "—"}</span>
         {component.method !== "exclude" && <input className={s.scoreInput} type="number" inputMode="decimal" step="any"
@@ -133,7 +136,7 @@ function GradePanel({ course, view }: { course: Course; view: View }) {
           return <div className={s.row} key={item.id}>
             <button className={s.gradeItem} onClick={() => view.open({ type: "assignment", course, item })}>
               <strong>{item.title}</strong>
-              <span className={s.meta}>{item.excluded ? "Excluded from total" : statusOf(item, view.now)}</span>
+              <span className={s.meta}>{item.excluded ? "Excluded from total" : statusOf(item, view.now, course)}</span>
             </button>
             <span className={s.points}>{item.score ?? "—"} / {item.points ?? "—"}</span>
           {!reason && !skip && <input className={s.scoreInput} type="number" inputMode="decimal" step="any"

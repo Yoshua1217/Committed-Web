@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { bridgePort, browserTestPort, retention, type Course, type Material, type LocalMode, type Snapshot } from "@/lib/academics";
+import { organize, setLocalDone, type CourseLayout } from "@/lib/academics-courses";
 import type { NoteAction } from "@/lib/academics-pdf";
 import { createNotebook, type LocalNotebook } from "./local-notebook";
 import { demoSnapshot } from "@/lib/academics-demo";
@@ -14,6 +15,8 @@ const messages = {
   expired: "The local session ended. Restart the service and pair again.",
   unavailable: "The local service did not respond. Check the terminal and try again.",
   offline: "Canvas is unreachable. Check your connection and retry.",
+  announcementSync: "The announcement request failed. Try syncing again when Canvas is available.",
+  fileSync: "Canvas could not return files or modules. Try syncing again later.",
   auth: "Canvas could not verify your account. Check access privately in Canvas and restart the service.",
   access: "Canvas denied access. Check your institutional permissions.",
   mismatch: "Another Canvas identity owns this cache. Reconnect the original account or clear its offline cache first.",
@@ -36,8 +39,8 @@ const messages = {
 
 type User = { uid: string };
 type Session = { profile: string; key: string; mode: LocalMode; expires: number };
-type Action = "pair" | "snapshot" | "sync" | "read" | "disconnect" | "clear" | "index" | "forget" | "grading";
-type ResponseData = { snapshot: Snapshot | null; mode: LocalMode; session?: string };
+type Action = "organize" | "done" | "resolve" | "pair" | "snapshot" | "sync" | "read" | "disconnect" | "clear" | "index" | "forget" | "grading";
+type ResponseData = { version?: number; snapshot: Snapshot | null; mode: LocalMode; session?: string };
 
 // Tab memory only. A new Firebase user object cannot inherit a previous
 // account's capability. The browser never receives a Canvas credential.
@@ -107,6 +110,7 @@ export function useAcademics(user: User) {
   const [mode, setMode] = useState<LocalMode | "demo">(existing?.mode ?? "demo");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(() => existing ? null : examples.get(user) ?? demoSnapshot(new Date()));
   const [pending, setPending] = useState<Action | "openPdf" | null>(existing ? "snapshot" : null);
+  const [legacy, setLegacy] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
@@ -121,6 +125,7 @@ export function useAcademics(user: User) {
       request("snapshot", existing.profile, existing.key, {}).then(result => {
         if (active) {
           existing.expires = Date.now() + 30 * 60_000;
+          setLegacy(result.version !== 2);
           setSnapshot(result.snapshot);
         }
       }).catch(e => {
@@ -163,6 +168,7 @@ export function useAcademics(user: User) {
         const result = await request(action, profile, code, data);
         session = { profile, key: result.session!, mode: result.mode, expires: Date.now() + 30 * 60_000 };
         sessions.set(user, session);
+        setLegacy(result.version !== 2);
         setMode(result.mode);
         setSnapshot(result.snapshot);
       } else if (action === "disconnect") {
@@ -172,11 +178,13 @@ export function useAcademics(user: User) {
           });
         }
         sessions.delete(user);
+        setLegacy(false);
         setMode("demo");
         setSnapshot(demoSnapshot(new Date()));
       } else {
         if (!session) throw new Error(messages.expired);
         const result = await request(action, session.profile, session.key, data);
+        setLegacy(result.version !== 2);
         session.expires = Date.now() + 30 * 60_000;
         setSnapshot(result.snapshot);
       }
@@ -199,6 +207,20 @@ export function useAcademics(user: User) {
     }));
   }
 
+  async function saveCourses(courses: CourseLayout) {
+    if (mode !== "demo") return run("organize", { courses, syncedAt: snapshot?.syncedAt });
+    const next = snapshot && organize(snapshot, courses);
+    if (next) setSnapshot(next);
+    return !!next;
+  }
+
+  async function markDone(courseId: string, id: string, done: boolean) {
+    if (mode !== "demo") return run("done", { courseId, id, done, syncedAt: snapshot?.syncedAt });
+    const next = snapshot && setLocalDone(snapshot, courseId, id, done);
+    if (next) setSnapshot(next);
+    return !!next;
+  }
+
   async function applyGrading(courseId: string, plan: GradingPlan | null) {
     if (mode !== "demo") return run("grading", {
       courseId, plan, syncedAt: snapshot?.syncedAt, confirm: plan ? "apply-local-grading" : "restore-canvas",
@@ -209,14 +231,17 @@ export function useAcademics(user: User) {
     return true;
   }
 
-  async function openPdf(course: Course, material: Material) {
+  async function openPdf(course: Course, material: Material | File) {
     if (pending) return false;
     setPending("openPdf");
     setError("");
     try {
       const book = notebookFor(user);
       if (mode !== book.mode || book.expired()) throw new Error(messages.expired);
-      await book.open(course, material);
+      if (material instanceof File) {
+        if (!snapshot || legacy) throw new Error(messages.unavailable);
+        await book.importPdf(course, material, snapshot.syncedAt);
+      } else await book.open(course, material);
       return true;
     } catch (e) {
       setError(e instanceof Error && Object.values(messages).includes(e.message) ? e.message : messages.pdf);
@@ -224,7 +249,7 @@ export function useAcademics(user: User) {
     } finally { setPending(null); }
   }
 
-  return { mode, snapshot, pending, error, now, run, mark, applyGrading, openPdf, dismiss: () => setError("") };
+  return { mode, snapshot, pending, error, now, run, mark, legacy, markDone, saveCourses, applyGrading, openPdf, dismiss: () => setError("") };
 }
 
 export type Academics = ReturnType<typeof useAcademics>;

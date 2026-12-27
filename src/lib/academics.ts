@@ -12,6 +12,10 @@ export interface Assignment {
   score: number | null;
   submitted: string | null;
   state: "graded" | "submitted" | "missing" | "open" | "excused" | "unknown";
+  /** Missing on old snapshots. Never infer a task from a hidden grade. */
+  method?: "online" | "paper" | "external" | "none" | "unknown";
+  closed?: boolean;
+  doneHere?: true;
   late: boolean;
   excluded: boolean;
   gradingType: string;
@@ -34,6 +38,11 @@ export interface Material {
   fileId: string | null;
   size: number | null;
   updated: string | null;
+  moduleItemId?: string;
+  linkSource?: "Module" | "Syllabus";
+  /** IDs come only from visible, same-course links, never a browser input. */
+  linkedId?: string;
+  availability?: "check" | "restricted" | "unavailable";
   indexed?: { text: string; at: string; truncated: boolean };
 }
 
@@ -61,7 +70,20 @@ export interface CourseEvent {
   location: string;
 }
 
+export type CourseArea = "Assignments" | "Groups" | "Files" | "Modules" | "Linked files" | "Announcements" | "Events";
+export interface CourseIssue {
+  area: CourseArea;
+  reason: "forbidden" | "unavailable" | "partial" | "restricted" | "undated" | "incomplete" | "failed";
+  count?: number;
+}
+
 export interface Course {
+  nickname?: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  issues?: CourseIssue[];
+  announcementDays?: number;
+  announcementSource?: "feed" | "topics";
   grading?: GradingPlan;
   id: string;
   code: string;
@@ -91,6 +113,7 @@ export interface Snapshot {
   syncedAt: string;
   courses: Course[];
   changes: GradeChange[];
+  organized?: true;
 }
 
 export type LocalMode = "mock" | "live" | "offline";
@@ -184,17 +207,41 @@ export function estimate(course: Course, scores: Scenarios = {}) {
   return { value: reason ? null : value, reason, totals };
 }
 
-export function statusOf(item: Assignment, now: number) {
-  if (item.state === "excused") return "Excused";
-  if (item.state === "missing") return "Missing";
-  if (item.state === "graded") return item.late ? "Graded late" : "Graded";
-  if (item.state === "submitted") return item.late ? "Submitted late" : "Submitted";
-  if (item.state === "unknown") return "Status unavailable";
-  return item.due && Date.parse(item.due) < now ? "Past due" : "Not submitted";
+export function termEnded(course: Course | undefined, now: number) {
+  return !!course?.endsAt && Date.parse(course.endsAt) <= now;
 }
 
-export function outstanding(a: Assignment) {
-  return a.state === "open" || a.state === "missing" || a.state === "unknown";
+export function canMarkDone(item: Assignment) {
+  return item.score === null && !item.submitted && ["open", "unknown", "missing"].includes(item.state);
+}
+
+export function outstanding(item: Assignment, course?: Course, now = Date.now()) {
+  if (item.doneHere || item.closed || !canMarkDone(item) || termEnded(course, now)) return false;
+  // Without a submission method, pre-upgrade data cannot distinguish an
+  // exam on paper from a genuine online deadline. Keep it on the calendar.
+  return item.method === "online" && (item.state === "open" || item.state === "missing");
+}
+
+export function pastDue(item: Assignment, course: Course | undefined, now: number) {
+  return outstanding(item, course, now) && !!item.due && Date.parse(item.due) < now;
+}
+
+export function statusOf(item: Assignment, now: number, course?: Course): string {
+  if (item.state === "excused") return "Excused";
+  if (item.state === "graded" || item.score !== null) {
+    if (item.score === null) return "Graded · score unavailable";
+    return item.late ? "Graded late" : "Graded";
+  }
+  if (item.state === "submitted" || item.submitted) return item.late ? "Submitted late" : "Submitted";
+  if (item.doneHere) return "Done here";
+  if (item.method === "paper") return "On paper";
+  if (item.method === "external") return "External assessment";
+  if (item.method === "none") return "No submission";
+  if (item.state === "missing") return "Missing";
+  if (item.state === "unknown" || item.method !== "online") return "Status unavailable";
+  if (item.closed) return "Closed";
+  if (termEnded(course, now)) return "Term ended";
+  return pastDue(item, course, now) ? "Past due" : "Not submitted";
 }
 
 export function localDay(date: Date) {

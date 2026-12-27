@@ -1,3 +1,4 @@
+import { courseName } from "@/lib/academics-courses";
 import { useState } from "react";
 import { planStudy, type AgendaEntry, type CourseEvent } from "@/lib/academics";
 import { Modal, day, time, when } from "./ui";
@@ -23,7 +24,7 @@ export default function StudyPreview({ entries, events, now, close }: {
     <div>
       <h3>Estimated minutes</h3>
       {[...tasks].map(([key, task]) => <label className={s.line} key={key}>
-        <span className={s.grow}><strong>{task.title}</strong><span className={s.meta}>{task.course.code} · Due {when(task.start)}</span></span>
+        <span className={s.grow}><strong>{task.title}</strong><span className={s.meta}>{courseName(task.course).label} · Due {when(task.start)}</span></span>
         <input className={s.scoreInput} type="number" inputMode="numeric" step={15} min={0} max={1440} placeholder="0"
           aria-label={"Study minutes for " + task.title} value={minutes[key] ?? ""}
           onChange={event => setMinutes({ ...minutes, [key]: event.target.value })} />

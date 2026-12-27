@@ -1,4 +1,4 @@
-import { retention, type Snapshot } from "../../src/lib/academics.ts";
+import { canMarkDone, retention, type Snapshot } from "../../src/lib/academics.ts";
 import { LocalError } from "./http.mts";
 import type { sqliteStore } from "./sqlite.mjs";
 
@@ -60,6 +60,15 @@ export function reconcile(previous: Snapshot | null, incoming: Snapshot): Snapsh
   for (const course of incoming.courses) {
     const old = prior.get(course.id);
     if (!old) continue;
+    // A local name belongs to this Canvas course. Personal completion
+    // marks apply only to an unchanged task, never to a revised deadline.
+    if (old.nickname) course.nickname = old.nickname;
+    const done = new Map(old.assignments.filter(a => a.doneHere).map(a => [a.id, a]));
+    for (const item of course.assignments) {
+      const before = done.get(item.id);
+      if (before && canMarkDone(item) && before.due === item.due && before.title === item.title &&
+          before.groupId === item.groupId && before.method === item.method) item.doneHere = true;
+    }
     // Keep a confirmed outline only for the exact offering. Changes to
     // assignments or available points suspend the projection on review.
     if (old.grading && old.code === course.code && old.term === course.term) course.grading = old.grading;
@@ -88,6 +97,12 @@ export function reconcile(previous: Snapshot | null, incoming: Snapshot): Snapsh
         });
       }
     }
+  }
+  if (previous.organized) {
+    const order = new Map(previous.courses.map((course, index) => [course.id, index]));
+    const rank = (id: string) => order.get(id) ?? order.size;
+    incoming.courses.sort((a, b) => rank(a.id) - rank(b.id));
+    incoming.organized = true;
   }
   const oldest = Date.parse(incoming.syncedAt) - retention;
   const history = previous.changes.filter(change =>

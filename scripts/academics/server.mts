@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { bridgePort, retention, type LocalMode, type Snapshot } from "../../src/lib/academics.ts";
+import { organize, setLocalDone } from "../../src/lib/academics-courses.ts";
 import { validatePlan } from "../../src/lib/academics-grading.ts";
 import { annotationLimit } from "../../src/lib/academics-pdf.ts";
 import { noteRoutes, privateNotebook } from "./notebook.mts";
@@ -26,9 +27,12 @@ async function body(req: IncomingMessage): Promise<JsonRow> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (req.url === "/notes/save") {
+    if (req.url === "/notes/import") {
+      // A single base64-encoded 6 MiB PDF, plus bounded local metadata.
+      if (size > 8 * 1024 * 1024 + 2048) throw new LocalError("pdf");
+    } else if (req.url === "/notes/save") {
       if (size > annotationLimit + 512) throw new LocalError("annotation");
-    } else if (size > (req.url === "/grading" ? 512 * 1024 : 1024)) throw new LocalError("invalid");
+    } else if (size > (req.url === "/grading" ? 512 * 1024 : req.url === "/organize" ? 8192 : 1024)) throw new LocalError("invalid");
     chunks.push(chunk);
   }
   try {
@@ -73,7 +77,7 @@ export async function startBridge(
     };
     const from = req.headers.origin;
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== "127.0.0.1:" + req.socket.localPort ||
-        !from || !origins.has(from) || !["/pair", "/sync", "/snapshot", "/read", "/index", "/forget", "/grading", "/clear", "/disconnect", ...noteRoutes].includes(req.url ?? "")) {
+        !from || !origins.has(from) || !["/pair", "/sync", "/snapshot", "/read", "/resolve", "/index", "/forget", "/grading", "/organize", "/done", "/clear", "/disconnect", ...noteRoutes].includes(req.url ?? "")) {
       return send(403, { error: "access" });
     }
     res.setHeader("Access-Control-Allow-Origin", from);
@@ -134,6 +138,24 @@ export async function startBridge(
           const next = reconcile(snapshot, incoming);
           saveCache(db, profile, owner, next);
           snapshot = next;
+        } else if (req.url === "/resolve") {
+          if (!source) throw new LocalError("offline");
+          if (!snapshot || input.syncedAt !== snapshot.syncedAt) throw new LocalError("invalid");
+          const next = structuredClone(snapshot);
+          const course = next.courses.find(c => c.id === input.courseId);
+          const link = course?.materials.find(m => m.id === input.id);
+          if (!course || !link?.linkedId || link.availability !== "check") throw new LocalError("access");
+          beforeDownload();
+          const resolved = await source.resolveLink(owner, course.id, link);
+          course.materials[course.materials.indexOf(link)] = resolved;
+          if (resolved.availability) {
+            const issues = course.issues ??= [];
+            const restricted = issues.find(i => i.area === "Linked files" && i.reason === "restricted");
+            if (restricted) restricted.count = (restricted.count ?? 1) + 1;
+            else issues.push({ area: "Linked files", reason: "restricted" });
+          }
+          saveCache(db, profile, owner, next);
+          snapshot = next;
         } else if (req.url === "/index" || req.url === "/forget") {
           if (!snapshot) throw new LocalError("invalid");
           const next = structuredClone(snapshot);
@@ -151,6 +173,13 @@ export async function startBridge(
             if (input.confirm !== "forget-local-text") throw new LocalError("invalid");
             delete file.indexed;
           }
+          saveCache(db, profile, owner, next);
+          snapshot = next;
+        } else if (req.url === "/organize" || req.url === "/done") {
+          if (!snapshot || input.syncedAt !== snapshot.syncedAt) throw new LocalError("invalid");
+          const next = req.url === "/organize" ? organize(snapshot, input.courses) :
+            setLocalDone(snapshot, input.courseId, input.id, input.done);
+          if (!next) throw new LocalError("invalid");
           saveCache(db, profile, owner, next);
           snapshot = next;
         } else if (req.url === "/grading") {
@@ -182,7 +211,7 @@ export async function startBridge(
         }
       }
       expires = Date.now() + idleLifetime;
-      send(200, { mode, snapshot, ...(pairing ? { session } : {}) });
+      send(200, { version: 2, mode, snapshot, ...(pairing ? { session } : {}) });
     } catch (e) {
       // No stack traces, Canvas error bodies, URLs, logs or token echoes.
       send(400, { error: e instanceof LocalError ? e.code : "invalid" });

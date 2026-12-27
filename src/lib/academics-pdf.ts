@@ -27,6 +27,7 @@ export type PrivateInk = z.infer<typeof pageInk>;
 export type InkRevision = { revision: number; objects: PrivateInk };
 export type NoteInfo = {
   id: string;
+  localCopy?: true;
   courseId: string;
   code: string;
   term: string;
@@ -38,7 +39,7 @@ export type NoteInfo = {
   size: number;
   pages: number;
 };
-export type NoteAction = "notes/open" | "notes/list" | "notes/file" | "notes/page" | "notes/save";
+export type NoteAction = "notes/import" | "notes/open" | "notes/list" | "notes/file" | "notes/page" | "notes/save";
 
 export function safePdfName(original: string) {
   const name = original.normalize("NFC").split(/[/\\]/).at(-1) ?? "";

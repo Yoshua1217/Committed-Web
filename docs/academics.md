@@ -8,6 +8,10 @@ For a personal Windows test, check [private access](#private-access) first. With
 
 The [hosted site](https://yoshua1217.github.io/Committed-Web/dashboard/academics) lets you try the sample dashboard, grade calculator and PDF notebook. **Connect Canvas → Open local app** opens the separate app on the same computer after startup. A phone's localhost belongs to the phone. The hosted origin cannot read the companion. GitHub project paths under the same host share a [browser origin](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
 
+### After updating the reader
+
+Finish saving any open PDF first. In the existing Canvas terminal, press Ctrl+C once. Open **Start Canvas.cmd** again, enter your permitted token privately, then pair with the fresh code and choose **Sync now**. A running reader keeps its old code until restarted. Older snapshots lack submission methods, linked file details and 180-day history. They remain available without clearing your notes.
+
 ### Manual startup and offline use
 
 Use Node 24 in this checkout. If the normal Committed dev server is already running on port 3000, use it. Otherwise start it in one terminal.
@@ -40,12 +44,14 @@ Instructure limits manual tokens to personal testing. A multi-user integration r
 
 ## What the page covers
 
-- **Overview** shows active student courses, outstanding work, events over seven local calendar days, recent posts and score changes. Selecting a day narrows the agenda. Selecting a course card opens its grades. Use the course picker to return to all courses.
-- **Assignments** shows due dates, current submission status, posted scores and available rubric criteria. Use Canvas to submit work or check exceptions.
+- **Overview** separates the course code, section and title. Open the small icon on a card for the original name, dates, availability and counts. Expand the compact access summary for details across courses. Collapse **My courses** to reach the week quickly. Use the picker to filter by course or term.
+- **Organize** lets you drag handles, press the arrow keys or use **Move up** and **Move down**. Enter optional nicknames and choose **Save changes**. On desktop, dragging a card directly saves its position. Personal ordering and nicknames live in this profile’s protected snapshot and follow its retention and clearing rules. A new course appears after existing ones. No course is hidden automatically.
+- **Next 7 days** combines confirmed open online submissions and Canvas events. **Due only** hides events. **Past due** requires an unfinished online submission and an elapsed due date. The reader checks the student's own submission, including excused, submitted, pending review, graded and missing evidence. A posted zero counts. A withheld score stays blank. Explicit enrollment, course and term dates prevent past terms filling the overdue list.
+- **Assignments** keeps other work visible, including paper exams, external assessments, unknown statuses and closed activities. Find unconfirmed dates under **Other course dates** or **Calendar**. **Mark done here** and **Undo done here** affect only local planning. Use the **Done here** filter to find marked work again. A changed deadline, title, group, method or confirmed submission clears the mark. Use Canvas for submissions, exceptions and extensions.
 - **Plan study time** in the overview fits your estimates into a daily study window over the next seven days, earliest deadline first. It skips 15-minute slots that overlap timed Canvas events across all cached courses and flags work that will not fit. Check all-day notices, events without end times, unavailable courses and your own calendar separately. Closing the preview clears it without creating events.
 - **Grades** separates the current Canvas total from the local calculation. Enter points to try one or more scores. Blank fields keep already posted scores and skip ungraded work. Zero counts. Excused work and excluded items are omitted. Points-based classes use total points. Weighted classes normalize the weights of groups that have scores. Estimates pause for missing information, hidden totals, known grading periods, drop rules, unusual weights or points, unsupported scales and disagreements with the reported result. Scenarios disappear on reset, switching views or sync. [Canvas describes group weighting here](https://community.instructure.com/en/instructure/kb/articles/660669-how-do-i-weight-the-final-course-grade-based-on-assignment-groups). Use [Bear Tracks for official grade results](https://www.ualberta.ca/en/registrar/examinations/assessment-and-grading/grade-results-and-statements.html).
 - **Materials** groups visible files and module items by course and type. Syllabus excerpts match keywords in plain text. They do not set due dates or grading policies. Search covers assignments, rubric headings, syllabi, module and file names, indexed text, events and posts. Links are constructed from the fixed institution host and validated IDs. HTML is reduced to text.
-- **Announcements** covers the last four weeks. Marking a post read only changes your local copy. A revised post becomes unread again. The demo resets on reload.
+- **Announcements** checks 180 days per course. Select 7, 28, 90 or 180 days and optionally filter to unread. A successful empty feed also checks Canvas’s [announcement-only course topics](https://developerdocs.instructure.com/services/canvas/resources/discussion_topics). A denied feed never triggers that fallback. The page distinguishes access problems, ended terms and empty results. Read status stays local and resets for revised posts.
 - **Calendar** combines due dates with course events from 30 days before to 90 days after sync. Times use the computer’s timezone. An explicit `.ics` export saves the selected day or month, including titles, locations and times, to the browser download destination. Keep that file private and choose a local folder. The app never imports it into a calendar.
 
 ### Syllabus weights from ChatGPT
@@ -62,6 +68,12 @@ The [portable ZIP](../public/academics/extract-syllabus-grades.zip) contains the
 Version 1 accepts percentages or total points. Nested weights are percentages of their parent. The calculator multiplies down to course shares, then normalizes the categories with posted or hypothetical scores. Zero counts. Blank scores stay ungraded. Equally weighted and pooled-point categories are distinct. Explicit lowest-percentage drops wait for the entire equal-weight category. Final rounding and any explicitly supplied letter minimums apply only to a complete calculation. Displayed percentages use up to four decimals. A curve, hurdle, conflicting source, unexplained weight or mismatched point scale requires review. No fabricated letter cutoffs, automatic grade changes or Canvas writes are involved.
 
 Demo changes last in the current view session. Mock changes last in the running companion. Personal and offline changes are protected with the local snapshot and follow its retention rules. A refresh checks assignment IDs, group, name, scale and available points. Changed mappings pause estimates until reviewed. Real Canvas data cannot be paired to a hosted page.
+
+### Files and shared links
+
+An instructor can share material through a module or syllabus when the full Files list is unavailable. The reader checks the course-scoped metadata of visible module files and same-course syllabus file links. It never follows external addresses embedded in posts or syllabi. Up to four additional files per course and 32 overall are checked automatically when the request budget allows. Open an unchecked link and choose **Check file access** for an individual lookup. Wait five seconds between live file requests.
+
+A restricted file remains restricted. **View in Canvas** opens the original through your normal access. When you can download an authorized PDF yourself, choose **Materials → Use downloaded PDF** for that course. Select the file, confirm **Save private copy and open**, then return through **Notes → Canvas PDFs**. This imports a separate local document. It cannot unlock a Canvas link. Identical local copies in the same course and term reopen the saved note. Files with different content are stored separately.
 
 ### Canvas PDFs in Notes
 
@@ -131,6 +143,7 @@ With test port 47832 free, run the smoke in a third terminal. The browser smoke 
 
 ```powershell
 npm run test:academics:browser
+node tests/academics-campus.browser.mjs
 ```
 
-Stop the test processes with Ctrl+C. No real Canvas account, production Firebase login or deployment is required.
+The second browser check uses eight fictional enrollments, a closed term, denied file lists, shared links, touch and keyboard reordering, announcements and a local PDF import. Run the checks in sequence because they use the same isolated mock port. Stop the test processes with Ctrl+C. No real Canvas account, production Firebase login or deployment is required.

@@ -1,18 +1,19 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { indexLimit, type Snapshot } from "../../src/lib/academics.ts";
-import { annotationLimit, createNoteInfo, noteLimit, pageInk, sameDocument, type NoteInfo } from "../../src/lib/academics-pdf.ts";
+import { annotationLimit, createNoteInfo, noteLimit, pageInk, safePdfName, sameDocument, type NoteInfo } from "../../src/lib/academics-pdf.ts";
 import type { Storage } from "./cache.mts";
+import { pdfPages } from "./extract.mts";
 import { LocalError, type JsonRow } from "./http.mts";
 import type { canvasSource } from "./reader.mts";
 
-type Entry = { owner: string; info: NoteInfo };
+type Entry = { owner: string; info: NoteInfo; digest?: string };
 type Shelf = { revision: number; entries: Entry[] };
 type Context = {
   account: string; owner: string; snapshot: Snapshot | null;
   source: ReturnType<typeof canvasSource> | null;
   beforeDownload: () => void;
 };
-export const noteRoutes = ["/notes/list", "/notes/open", "/notes/file", "/notes/page", "/notes/save"];
+export const noteRoutes = ["/notes/import", "/notes/list", "/notes/open", "/notes/file", "/notes/page", "/notes/save"];
 
 function protectedStore<T>(action: () => T): T {
   try { return action(); } catch { throw new LocalError("cache"); }
@@ -43,6 +44,37 @@ export function privateNotebook(db: Storage) {
     const owner = ctx.owner || (!source && owners.size === 1 ? [...owners][0] : "");
     const entries = shelf.entries.filter(e => e.owner === owner).map(e => e.info);
     if (path === "/notes/list") return { notes: entries };
+    if (path === "/notes/import") {
+      // A file deliberately selected by the student never grants API access
+      // or takes the identity of an authoritative Canvas file.
+      const course = snapshot?.courses.find(c => c.id === input.courseId);
+      if (!course || !owner || snapshot?.syncedAt !== input.syncedAt) throw new LocalError("access");
+      if (input.confirm !== "save-private-pdf" || typeof input.filename !== "string" ||
+          input.filename.length > 255 || !/\.pdf$/i.test(input.filename) || /[/\\]/.test(input.filename) ||
+          input.type !== "application/pdf" || typeof input.pdf !== "string" || input.pdf.length > 8 * 1024 * 1024 ||
+          !input.pdf.startsWith("JVBERi0")) throw new LocalError("pdf");
+      const bytes = Buffer.from(input.pdf, "base64");
+      if (bytes.length > 6 * 1024 * 1024 || bytes.toString("base64") !== input.pdf) throw new LocalError("pdf");
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const dupe = shelf.entries.find(entry => entry.owner === owner && entry.info.courseId === course.id &&
+        entry.info.term === course.term && entry.digest === digest);
+      if (dupe) return { note: dupe.info };
+      if (shelf.entries.length >= noteLimit) throw new LocalError("quota");
+      const pages = await pdfPages(bytes);
+      const added = new Date().toISOString();
+      const info: NoteInfo = {
+        id: randomUUID(), courseId: course.id, code: course.code, term: course.term, localCopy: true,
+        fileId: "local-" + randomUUID(), filename: safePdfName(input.filename), module: "Local PDF",
+        updated: added, added, size: bytes.length, pages,
+      };
+      const next = [{ owner, info, digest }, ...shelf.entries];
+      write(account, [
+        { slot: "contents", revision: shelf.revision, data: next },
+        { slot: info.id, revision: 0, data: input.pdf },
+      ]);
+      shelf = { revision: shelf.revision + 1, entries: next };
+      return { note: info };
+    }
     if (path === "/notes/open") {
       const course = snapshot?.courses.find(c => c.id === input.courseId);
       const file = course?.materials.find(m => m.id === input.id);
@@ -56,7 +88,8 @@ export function privateNotebook(db: Storage) {
       ctx.beforeDownload();
       const { bytes, pages } = await source.pdf(owner, course.id, file);
       const info = createNoteInfo(course, file, pages, randomUUID());
-      const next = [{ owner, info }, ...shelf.entries];
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const next = [{ owner, info, digest }, ...shelf.entries];
       write(account, [
         { slot: "contents", revision: shelf.revision, data: next },
         { slot: info.id, revision: 0, data: bytes.toString("base64") },

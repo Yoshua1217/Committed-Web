@@ -10,6 +10,7 @@ import { notebookFor } from "../../academics/use-academics";
 import type { LocalNotebook } from "../../academics/local-notebook";
 import NotebookEditor from "./editor";
 import "@/components/note-workspace.css";
+import { courseName } from "@/lib/academics-courses";
 import s from "./canvas.module.css";
 
 const date = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -21,7 +22,8 @@ function privacy(book: LocalNotebook) {
 }
 
 function provenance(note: NoteInfo) {
-  return [note.code, note.term, note.module, "Updated " + date.format(new Date(note.updated))].filter(Boolean).join(" · ");
+  const course = courseName({ id: note.courseId, code: note.code, title: note.code, term: note.term });
+  return [course.label, course.term, note.module, (note.localCopy ? "Added " : "Updated ") + date.format(new Date(note.updated))].filter(Boolean).join(" · ");
 }
 
 function Shelf({ book, choose }: { book: LocalNotebook; choose: (note: NoteInfo) => void }) {

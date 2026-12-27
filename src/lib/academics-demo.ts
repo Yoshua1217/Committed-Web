@@ -13,7 +13,7 @@ export function demoSnapshot(now: Date): Snapshot {
       id, groupId, title, description, due: due === null ? null : at(due), points, score,
       submitted: submitted || score !== null ? at(due ?? 0, 15, 30) : null,
       state: score !== null ? "graded" : submitted ? "submitted" : "open",
-      late: false, gradingType: "points", excluded: false,
+      method: "online", late: false, gradingType: "points", excluded: false,
       rubric: [
         { title: "Approach and reasoning", points: points * .4 },
         { title: "Accuracy", points: points * .5 },

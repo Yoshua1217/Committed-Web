@@ -66,6 +66,106 @@ test("SQLite snapshot account and owner isolation, retention, explicit clearing 
   } finally { db.close(); }
 });
 
+test("course layout and completion controls are local, scoped, validated and restored offline", async t => {
+  let calls = 0;
+  const fake = mockCanvas();
+  const db = sqliteStore(true);
+  const { send } = await service(t, "mock", db, canvasSource(randomUUID(), async (url, init) => {
+    calls++;
+    return fake(url, init);
+  }));
+  const { session, version } = (await send("/pair")).payload;
+  assert.equal(version, 2);
+  const { snapshot } = (await send("/sync", session)).payload;
+  const before = calls;
+  const courses = snapshot.courses.map(c => ({ id: c.id, nickname: c.id === "101" ? "Code studio" : "" })).reverse();
+  const cmd = { courses, syncedAt: snapshot.syncedAt };
+  const mark = { syncedAt: snapshot.syncedAt, courseId: "101", id: "1001", done: true };
+  for (const [path, input] of [["/organize", cmd], ["/done", mark]]) {
+    assert.equal((await send(path, session, input, { "X-Academics-Profile": other })).status, 401);
+    assert.equal((await send(path, session, { ...input, syncedAt: "stale" })).status, 400);
+  }
+  assert.equal((await send("/organize", session, { ...cmd, courses: courses.slice(1) })).status, 400);
+  assert.equal((await send("/done", session, { ...mark, courseId: "102" })).status, 400);
+  assert.equal((await send("/done", session, { ...mark, done: "yes" })).status, 400);
+  assert.equal((await send("/organize", session, cmd)).status, 200);
+  assert.equal((await send("/done", session, mark)).status, 200);
+  assert.equal(calls, before);
+  const synced = (await send("/sync", session)).payload.snapshot;
+  assert.deepEqual(synced.courses.map(c => c.id), ["103", "102", "101"]);
+  const c = synced.courses[2];
+  assert.equal(c.nickname, "Code studio");
+  assert.equal(c.assignments[0].doneHere, true);
+  assert.equal(c.assignments[0].score, null);
+  assert.equal(loadCache(db, other, owner), null);
+  const reopened = sqliteStore(true);
+  reopened.save(profile, db.load(profile));
+  const offline = await service(t, "offline", reopened, null);
+  const paired = (await offline.send("/pair")).payload;
+  assert.deepEqual(paired.snapshot, synced);
+  const undo = await offline.send("/done", paired.session, { ...mark, syncedAt: synced.syncedAt, done: false });
+  assert.equal(undo.status, 200);
+  assert.equal(undo.payload.snapshot.courses[2].assignments[0].doneHere, undefined);
+});
+
+test("one-file checks only resolve a known pending link for this snapshot under the same profile", async t => {
+  const { campusApi } = await import("./fixtures/academics-campus.mjs");
+  const api = campusApi();
+  const { send } = await service(t, "mock", sqliteStore(true), canvasSource(randomUUID(), api.request));
+  const { session } = (await send("/pair")).payload;
+  const { snapshot } = (await send("/sync", session)).payload;
+  const check = { courseId: "701", id: "file-35", syncedAt: snapshot.syncedAt };
+  const before = api.calls.length;
+  assert.equal((await send("/resolve", session, check, { "X-Academics-Profile": other })).status, 401);
+  for (const input of [{ id: "file-32" }, { id: "file-31" }, { id: "file-999" }, { courseId: "708" }, { syncedAt: "stale" }]) {
+    assert.equal((await send("/resolve", session, { ...check, ...input })).status, 400);
+  }
+  assert.equal(api.calls.length, before);
+  const next = await send("/resolve", session, { ...check, linkedId: "999", url: "https://outside.invalid" });
+  assert.equal(next.status, 200);
+  assert.equal(next.payload.snapshot.courses[0].materials.find(f => f.id === check.id).fileId, "35");
+  assert.deepEqual(api.calls.slice(before), ["users/self/profile", "users/self/enrollments", "courses/701/files/35"]);
+  assert.equal((await send("/resolve", session, check)).status, 400);
+});
+
+test("downloaded PDFs require an explicit selection, valid bytes, known profile and course; duplicates preserve ink offline", async t => {
+  const { samplePdf } = await import("../src/lib/academics-sample-pdf.ts");
+  const db = sqliteStore(true);
+  const snapshot = sample();
+  saveCache(db, profile, owner, snapshot);
+  const { send } = await service(t, "offline", db, null);
+  const { session } = (await send("/pair")).payload;
+  const bytes = Buffer.from(await samplePdf("Fictional reading.pdf"));
+  const input = {
+    courseId: "101", filename: "Local?reading.pdf", type: "application/pdf", pdf: bytes.toString("base64"),
+    confirm: "save-private-pdf", syncedAt: snapshot.syncedAt,
+  };
+  assert.equal((await send("/notes/import", session, input, { "X-Academics-Profile": other })).status, 401);
+  for (const override of [{ courseId: "777" }, { filename: "../escape.pdf" }, { filename: "script.js" },
+    { confirm: "" }, { syncedAt: "stale" }, { type: "application/octet-stream" }, { pdf: input.pdf + "!" },
+    { pdf: Buffer.from("%PDF-1.4\nmalformed").toString("base64") }, { pdf: "JVBERi0" + "A".repeat(8 * 1024 * 1024) }]) {
+    assert.equal((await send("/notes/import", session, { ...input, ...override })).status, 400);
+  }
+  assert.equal((await send("/notes/list", session)).payload.notes.length, 0);
+  const imported = (await send("/notes/import", session, input)).payload.note;
+  assert.equal(imported.localCopy, true);
+  assert.equal(imported.filename, "Local_reading.pdf");
+  assert.equal(imported.pages, 2);
+  assert.match(imported.fileId, /^local-/);
+  assert.equal("digest" in imported, false);
+  const key = { noteId: imported.id, page: 1 };
+  const ink = [{ id: randomUUID(), kind: "text", points: [], color: "#123456", width: 18, opacity: 1,
+    pressure: 1, style: "pen", order: 1, text: "Synthetic", x: 22, y: 42 }];
+  assert.equal((await send("/notes/save", session, { ...key, revision: 0, objects: ink })).status, 200);
+  const duplicate = (await send("/notes/import", session, { ...input, filename: "Another name.pdf" })).payload.note;
+  assert.deepEqual(duplicate, imported);
+  assert.deepEqual((await send("/notes/page", session, key)).payload.objects, ink);
+  assert.equal((await send("/notes/import", session, { ...input, courseId: "102" })).status, 200);
+  assert.equal((await send("/notes/list", session)).payload.notes.length, 2);
+  assert.deepEqual((await send("/snapshot", session)).payload.snapshot, snapshot);
+  assert.equal(db.readPrivate(other, imported.id), null);
+});
+
 test("Windows DPAPI protects and recovers synthetic academic data", { skip: process.platform !== "win32" }, () => {
   const bytes = Buffer.from(JSON.stringify(sample()));
   const encrypted = windowsProtect(bytes, true);

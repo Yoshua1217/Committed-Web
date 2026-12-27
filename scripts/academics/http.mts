@@ -6,15 +6,17 @@ const maxTotalBytes = 48 * 1024 * 1024;
 const maxRequests = 240;
 const maxPages = 40;
 const retryable = new Set([429, 500, 502, 503, 504]);
-const paths = /^\/api\/v1\/(?:users\/self\/(?:profile|enrollments)|courses|announcements|calendar_events|courses\/[1-9]\d{0,19}\/(?:assignment_groups|assignments|files(?:\/[1-9]\d{0,19})?|modules(?:\/[1-9]\d{0,19}\/items)?))$/;
+const paths = /^\/api\/v1\/(?:users\/self\/(?:profile|enrollments)|courses|announcements|calendar_events|courses\/[1-9]\d{0,19}\/(?:assignment_groups|assignments|discussion_topics|files(?:\/[1-9]\d{0,19})?|modules(?:\/[1-9]\d{0,19}\/items)?))$/;
 
 export type Failure = "offline" | "auth" | "access" | "limited" | "invalid" | "unsafe" | "bounds" | "cache" | "busy" | "pair" | "expired" | "mismatch" | "file" | "extraction" | "changed" | "mode"
-  | "pdf" | "uncached" | "quota" | "conflict" | "annotation";
+  | "pdf" | "uncached" | "quota" | "conflict" | "annotation" | "announcementSync" | "fileSync";
 export class LocalError extends Error {
   readonly code: Failure;
-  constructor(code: Failure) {
+  readonly status?: number;
+  constructor(code: Failure, status?: number) {
     super(code);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -122,10 +124,10 @@ export function canvasHttp(
         if (result.ok) return { data: await json(result), link: result.headers.get("link") };
         await result.body?.cancel();
         if (result.status >= 300 && result.status < 400) throw new LocalError("unsafe");
-        if (result.status === 401) throw new LocalError("auth");
-        if (result.status === 403 || result.status === 404) throw new LocalError("access");
-        if (!retryable.has(result.status)) throw new LocalError("invalid");
-        if (attempt >= 2) throw new LocalError(result.status === 429 ? "limited" : "offline");
+        if (result.status === 401) throw new LocalError("auth", 401);
+        if (result.status === 403 || result.status === 404) throw new LocalError("access", result.status);
+        if (!retryable.has(result.status)) throw new LocalError("invalid", result.status);
+        if (attempt >= 2) throw new LocalError(result.status === 429 ? "limited" : "offline", result.status);
         wait = delayMs(result.headers.get("retry-after"), attempt);
       } catch (error) {
         if (error instanceof LocalError) throw error;
@@ -138,10 +140,16 @@ export function canvasHttp(
 
   async function list(path: string, params: Record<string, string | string[]> = {}) {
     if (!paths.test("/api/v1/" + path)) throw new LocalError("unsafe");
+    // This route must never become a general discussion or replies reader.
+    const topics = path.endsWith("/discussion_topics");
+    if (topics && (params.only_announcements !== "true" || params.exclude_context_module_locked_topics !== "true")) {
+      throw new LocalError("unsafe");
+    }
     const first = new URL("/api/v1/" + path, origin);
     first.searchParams.set("per_page", "50");
     for (const [key, value] of Object.entries(params)) {
-      if (!["type", "type[]", "state[]", "enrollment_type", "enrollment_state", "include[]", "context_codes[]", "start_date", "end_date", "active_only"].includes(key)) {
+      if (topics ? !["only_announcements", "exclude_context_module_locked_topics"].includes(key) :
+        !["type", "type[]", "state[]", "enrollment_type", "enrollment_state", "include[]", "context_codes[]", "start_date", "end_date", "active_only"].includes(key)) {
         throw new LocalError("unsafe");
       }
       for (const item of [value].flat()) first.searchParams.append(key, item);
@@ -195,6 +203,10 @@ export function canvasHttp(
   return {
     list,
     download,
+    // Optional file details must leave room for the remaining primary lists.
+    roomForExtra(reserve: number) {
+      return requests + reserve < maxRequests && total < maxTotalBytes * .8 && Date.now() + reserve * 500 < deadline;
+    },
     async metadata(course: string, file: string) {
       if (![course, file].every(key => /^[1-9]\d{0,19}$/.test(key))) throw new LocalError("unsafe");
       return row((await get(new URL("/api/v1/courses/" + course + "/files/" + file, origin))).data);

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { TbArrowUpRight, TbNotes, TbX } from "react-icons/tb";
-import { indexLimit, statusOf, syllabusExcerpts, type Assignment, type Course, type CourseEvent, type Material, type Snapshot } from "@/lib/academics";
+import { TbArrowUpRight, TbFilePlus, TbNotes, TbX } from "react-icons/tb";
+import { courseName } from "@/lib/academics-courses";
+import { canMarkDone, indexLimit, statusOf, syllabusExcerpts, type Assignment, type Course, type CourseEvent, type Material, type Snapshot } from "@/lib/academics";
 import type { Academics } from "./use-academics";
 import s from "./academics.module.css";
 
@@ -31,7 +32,8 @@ export function tint(course: Course) {
 }
 
 export function CourseLabel({ course }: { course: Course }) {
-  return <span className={s.courseLabel + " " + tint(course)}><i aria-hidden />{course.code}</span>;
+  const info = courseName(course);
+  return <span className={s.courseLabel + " " + tint(course)} title={info.full}><i aria-hidden /><span>{info.label}</span></span>;
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -78,6 +80,35 @@ export function fileSize(size: number | null) {
   return size >= 1_000_000 ? (size / 1_000_000).toFixed(1) + " MB" : Math.ceil(size / 1000) + " KB";
 }
 
+export function LocalPdf({ course, view }: { course: Course; view: View }) {
+  const router = useRouter();
+  const [choosing, choose] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  if (view.model.mode === "demo" || view.model.legacy) return null;
+  const valid = file && file.type === "application/pdf" && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= 6 * 1024 * 1024;
+  function cancel() { choose(false); setFile(null); }
+  if (!choosing) return <button className={s.link} disabled={view.busy}
+    aria-label={"Use downloaded PDF for " + courseName(course).label}
+    onClick={() => { view.model.dismiss(); choose(true); }}><TbFilePlus size={16} />Use downloaded PDF</button>;
+  return <Modal title="Open a downloaded PDF" close={cancel}>
+    <CourseLabel course={course} />
+    <p>Choose a PDF you have permission to use. This saves a private copy in Canvas PDFs on this computer.
+      Choosing the same file again reopens your notes.</p>
+    <p className={s.meta}>Up to 6 MiB and 200 pages. This copy is separate from Canvas and synced notebooks.
+      {view.model.mode === "mock" && " Mock copies last only until the service stops. Use only a sample file."}</p>
+    <input className={s.input} type="file" aria-label="Downloaded PDF" accept="application/pdf,.pdf"
+      disabled={view.busy} onChange={event => { view.model.dismiss(); setFile(event.target.files?.[0] ?? null); }} />
+    {file && !valid && <p role="alert" className={s.error}>Choose a PDF up to 6 MiB.</p>}
+    {view.model.error && <p role="alert" className={s.error}>{view.model.error}</p>}
+    <div className={s.actions}>
+      <button className={s.primary} disabled={!valid || view.busy} onClick={async () => {
+        if (file && await view.model.openPdf(course, file)) router.push("/dashboard/notes/canvas");
+      }}>{view.busy ? "Checking PDF…" : "Save private copy and open"}</button>
+      <button className={s.secondary} disabled={view.busy} onClick={cancel}>Cancel</button>
+    </div>
+  </Modal>;
+}
+
 export function OpenPdf({ course, item, view, compact }: { course: Course; item: Material; view: View; compact?: boolean }) {
   const router = useRouter();
   if (item.type !== "PDF") return null;
@@ -101,15 +132,25 @@ export function DetailDialog({ detail, view, close }: { detail: Detail; view: Vi
   let title: string;
   let content: ReactNode;
   if (detail.type === "assignment") {
-    const a = detail.item;
+    const a = view.snapshot.courses.find(c => c.id === course.id)?.assignments.find(item => item.id === detail.item.id);
+    if (!a) return null;
     title = a.title;
     content = <>
       <dl className={s.facts}>
         <dt>Due</dt><dd>{a.due ? when(a.due) : "No due date"}</dd>
-        <dt>Status</dt><dd>{statusOf(a, view.now)}</dd>
+        <dt>Status</dt><dd>{statusOf(a, view.now, course)}</dd>
+        {a.doneHere && <><dt>Canvas</dt><dd>{statusOf({ ...a, doneHere: undefined }, view.now, course)}</dd></>}
         {a.submitted && <><dt>Submitted</dt><dd>{when(a.submitted)}</dd></>}
         <dt>Score</dt><dd>{a.score ?? "—"} / {a.points ?? "—"}{a.excluded && " · Excluded from total"}</dd>
       </dl>
+      {canMarkDone(a) && !view.model.legacy && <div className={s.stack}>
+        <p className={s.meta}>A local checkmark keeps this item out of your to-do list and study plan.
+          It stays on the calendar. Nothing is submitted or changed in Canvas.</p>
+        <div className={s.actions}><button className={s.secondary} disabled={view.busy}
+          onClick={() => void view.model.markDone(course.id, a.id, !a.doneHere)}>
+          {a.doneHere ? "Undo done here" : "Mark done here"}
+        </button></div>
+      </div>}
       {a.description && <p className={s.sourceText}>{a.description}</p>}
       {a.rubric.length > 0 && <div><h3>Rubric</h3>
         {a.rubric.map((r, i) => <div key={i} className={s.line}><span>{r.title}</span><strong>{r.points ?? "—"} pts</strong></div>)}
@@ -165,6 +206,16 @@ export function DetailDialog({ detail, view, close }: { detail: Detail; view: Vi
     content = <>
       <p>{[m.module, m.type, fileSize(m.size)].filter(Boolean).join(" · ")}</p>
       {m.updated && <p className={s.meta}>Updated {when(m.updated)}</p>}
+      {m.availability && <div className={s.stack}>
+        <p className={s.meta}>{m.availability === "restricted" ? "Canvas restricted this file. Check the shared link in Canvas." :
+          m.availability === "unavailable" ? "This link is no longer available to the reader. Check the original in Canvas." :
+          mode === "offline" ? "Pair with Canvas to check this shared link." :
+          "This link came from a visible " + (m.linkSource === "Module" ? "module" : "syllabus") + ". Check access and file type before opening it."}</p>
+        {m.availability === "check" && (mode === "live" || mode === "mock") && <button className={s.secondary}
+          disabled={view.busy || view.model.legacy} onClick={() => void run("resolve", {
+            courseId: course.id, id: m.id, syncedAt: view.snapshot.syncedAt,
+          })}>{pending === "resolve" ? "Checking…" : "Check file access"}</button>}
+      </div>}
       {m.type === "PDF" && <div className={s.stack}>
         <div className={s.actions}><OpenPdf view={view} course={course} item={m} /></div>
         <p className={s.meta}>{mode === "demo" ? "Practice on a sample PDF. Annotations stay in this tab until reload."
@@ -191,8 +242,10 @@ export function DetailDialog({ detail, view, close }: { detail: Detail; view: Vi
         <button className={s.primary} disabled={view.busy} onClick={() => void run("index", { courseId: course.id, id: m.id })}>
           {pending === "index" ? "Indexing…" : "Index text locally"}
         </button>
-      </> : m.type !== "PDF" && <p className={s.meta}>{view.real ? "This entry contains metadata only. Open the original in Canvas." : "This sample has no attached file."}</p>}
-      {link(m.fileId ? "/files/" + encodeURIComponent(m.fileId) : "/modules")}
+      </> : !m.availability && m.type !== "PDF" && <p className={s.meta}>{view.real ? "This entry contains metadata only. Open the original in Canvas." : "This sample has no attached file."}</p>}
+      {(m.type === "PDF" || m.linkedId) && <LocalPdf course={course} view={view} />}
+      {link(m.moduleItemId ? "/modules/items/" + encodeURIComponent(m.moduleItemId) :
+        m.fileId || m.linkedId ? "/files/" + encodeURIComponent((m.fileId ?? m.linkedId)!) : "/modules")}
     </>;
   }
   return <Modal title={title} close={close}>
