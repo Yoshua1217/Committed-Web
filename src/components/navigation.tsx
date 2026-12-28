@@ -251,8 +251,8 @@ export default function Navigation() {
         {/* Nav Items */}
         <nav
           aria-label="Primary navigation"
-          className="flex-1 flex flex-col items-center min-h-0 overflow-y-auto [&>button]:shrink-0"
-          style={{ padding: "0 12px", gap: 6 }}
+          className="sidebar-nav-scroll flex-1 flex flex-col items-center min-h-0 overflow-y-auto [&>button]:shrink-0"
+          style={{ padding: "0 8px", gap: 6 }}
         >
           {navItems.map((item) => {
             const active =

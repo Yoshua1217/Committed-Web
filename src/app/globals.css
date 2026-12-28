@@ -76,6 +76,21 @@ button {
 }
 
 /* Keep keyboard focus visible inside the compact desktop icon rail. */
+.sidebar-nav-scroll {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sidebar-nav-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-nav-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
 .sidebar-nav-button:focus {
   outline: none;
 }
