@@ -206,13 +206,18 @@ export function setChapterDone(
     log.push({ book: plan.book, date, chapters: [chapter] });
   return { ...j, log };
 }
-export function daily(j: Journal, day: string) {
+export function isActiveChallenge(run: Run, today: string) {
+  return !run.plan.until && run.plan.start <= today && !run.complete;
+}
+
+// Keep historical totals intact when a challenge ends.
+export function daily(j: Journal, day: string, today?: string) {
   const runs = j.challenges
     .filter(
       (p) => p.start <= day && p.from <= day && (!p.until || day < p.until)
     )
     .map((p) => schedule(p, j, day))
-    .filter((r) => r.due.length);
+    .filter((r) => r.due.length && (day !== today || isActiveChallenge(r, day)));
   const progress = runs.reduce(
     (sum, r) => sum + r.due.filter((c) => r.read.has(c)).length / r.due.length,
     0

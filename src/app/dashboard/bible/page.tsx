@@ -7,6 +7,7 @@ import { useToday } from "@/lib/use-today";
 import { books, groups, totalChapters } from "@/lib/bible-books";
 import {
   range,
+  isActiveChallenge,
   chaptersOf,
   formatDay,
   readingDays,
@@ -386,7 +387,7 @@ export default function BiblePage() {
       </div>
     );
   const amount = counts.reduce((a, row) => a + row.filter(Boolean).length, 0);
-  const active = runs.filter((r) => !r.complete && r.plan.start <= today);
+  const active = runs.filter((r) => isActiveChallenge(r, today));
   const other = runs.filter((r) => !active.includes(r));
   function card(run: Run) {
     return (

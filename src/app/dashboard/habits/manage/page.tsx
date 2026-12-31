@@ -1006,7 +1006,7 @@ export default function ManageHabitsPage() {
             {historyDates.map((dateStr) => {
               const data = dayDataMap[dateStr];
               const isToday = dateStr === historyDates[0];
-              const bible = daily(journal, dateStr);
+              const bible = daily(journal, dateStr, today);
               const regular = habitDay(allHabits, data?.completions ?? [], dateStr);
               const total = regular.scheduled + bible.scheduled;
               const pct = total ? Math.round((regular.progress + bible.progress) / total * 100) : 0;

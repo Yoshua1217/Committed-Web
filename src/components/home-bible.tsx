@@ -2,7 +2,7 @@
 import { ChallengeCard } from "./reading-card";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { schedule, type Journal } from "@/lib/bible";
+import { isActiveChallenge, schedule, type Journal } from "@/lib/bible";
 
 import { ReadingDialog } from "./bible-log";
 import MaterialIcon from "./material-icon";
@@ -26,7 +26,7 @@ export default function HomeBible({
       journal.challenges
         .filter((p) => !p.until)
         .map((p) => schedule(p, journal, today))
-        .filter((r) => !r.complete || r.projected === today)
+        .filter((r) => isActiveChallenge(r, today))
         .sort((a, b) => a.projected.localeCompare(b.projected)),
     [journal, today]
   );

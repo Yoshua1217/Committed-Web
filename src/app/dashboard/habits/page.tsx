@@ -60,7 +60,7 @@ export default function HabitsPage() {
     return () => unsubs.forEach((u) => u());
   }, [user, today]);
 
-  const bible = daily(journal, today);
+  const bible = daily(journal, today, today);
   const day = habitDay(habits, completions, today);
   const scheduledHabits = day.habits;
   const todayProgress = day.progress + bible.progress;

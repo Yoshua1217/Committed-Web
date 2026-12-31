@@ -27,6 +27,7 @@ function load(name, deps = {}) {
 const metadata = load("bible-books");
 const {
   daily,
+  isActiveChallenge,
   emptyJournal,
   finish,
   paceFor,
@@ -201,4 +202,25 @@ test("Bible undo targets one occurrence, keeping other reads and challenge curso
   assert.equal(undone.log.length, 2);
   assert.throws(() => undoReading(undone, 1, 41, 1, day));
   assert.equal(readingDays(undoReading(undone, 1, 41, 2, day)).has(day), false);
+});
+
+test("live habits show only active challenges while history retains final readings", () => {
+  const tomorrow = shift(start, 1);
+  const finished = plan(41, 24);
+  const active = plan(48);
+  const upcoming = { ...plan(42), start: tomorrow };
+  const retired = { ...plan(43), until: start };
+  const j = journal(log(start, ...Array.from({ length: 24 }, (_, i) => i + 1)));
+  j.challenges = [finished, active, upcoming, retired];
+  assert.deepEqual(
+    j.challenges.filter((p) => isActiveChallenge(schedule(p, j, start), start)),
+    [active]
+  );
+  const live = daily(j, start, start);
+  assert.deepEqual(live.runs.map((r) => r.plan.id), [active.id]);
+  assert.equal(live.scheduled, 1);
+  assert.equal(live.progress, 0);
+  assert.equal(daily(j, start, tomorrow).completed, 1);
+  const reopened = setChapterDone(j, finished, start, 1, false);
+  assert.equal(daily(reopened, start, start).scheduled, 2);
 });

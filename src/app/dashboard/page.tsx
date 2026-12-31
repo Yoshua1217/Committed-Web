@@ -57,7 +57,7 @@ export default function DashboardHome() {
   }, [user, today]);
   const archivedNotebookIds = new Set(folders.filter((folder) => folder.kind === "notebook" && folder.archived).map((folder) => folder.id));
   const recentNotes = recentHomeNotes(notes.filter((note) => !archivedNotebookIds.has(note.notebookId)));
-  const bible = daily(journal, today);
+  const bible = daily(journal, today, today);
   const day = habitDay(habits, completions, today);
   const habitsReady = loaded.habits && loaded.completions;
   const displayName = user?.displayName?.split(" ")[0] || user?.email?.split("@")[0] || "there";

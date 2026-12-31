@@ -86,7 +86,7 @@ export default function HabitCompletionChart({
       day.setDate(today.getDate() - (days - 1 - index));
       const date = toDateString(day);
       const summary = habitDay(habits, completions, date);
-      const bible = daily(journal, date);
+      const bible = daily(journal, date, todayKey);
       const scheduled = summary.scheduled + bible.scheduled;
       return { date, label: formatDate(date, range), value: scheduled ? Math.round(100 * (summary.progress + bible.progress) / scheduled) : 0, scheduled };
     });
